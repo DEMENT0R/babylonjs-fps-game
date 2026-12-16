@@ -451,6 +451,7 @@ export class EncounterSystem {
   }
 
   private handleEnemyDeath(enemy: Enemy, reason: DeathReason): void {
+    const bloodPunchDeath = enemy.deathSource === "bloodPunch" || enemy.deathSource === "bloodPunchWave";
     this.kills += 1;
     if (reason === "glory") this.gloryKills += 1;
     if (reason === "chainsaw") this.chainsawKills += 1;
@@ -488,7 +489,7 @@ export class EncounterSystem {
     } else if (reason === "chainsaw") {
       tone = "saw";
       label = `БЕНЗОПИЛА · ${enemy.def.name}`;
-    } else if (enemy.deathSource === "bloodPunch") {
+    } else if (bloodPunchDeath) {
       tone = "glory";
       label = `КРОВАВЫЙ УДАР · ${enemy.def.name}`;
     } else if (reason === "burn") {
@@ -505,7 +506,7 @@ export class EncounterSystem {
       } else if (reason === "chainsaw") {
         this.spawnDropAt("ammoCache", center.x, center.y, center.z, Math.max(1, enemy.def.chainsawCost));
       } else if (enemy.deathSource === "bloodPunch") {
-        // Blood Punch kills drop health, like Glory Kills.
+        // Inner-circle Blood Punch kills drop health like Glory Kills; outer shockwave kills do not.
         this.spawnDropAt(heavy ? "healthLarge" : "healthSmall", center.x, center.y, center.z, 1);
         if (heavy) this.spawnDropAt("healthSmall", center.x, center.y, center.z, 1);
       } else if (reason === "burn") {
@@ -526,6 +527,7 @@ export class EncounterSystem {
   private handleGore(enemy: Enemy, reason: DeathReason, center: Vector3, heavy: boolean): void {
     const effects = this.effects;
     const blood = enemy.bloodColor;
+    const bloodPunchDeath = enemy.deathSource === "bloodPunch" || enemy.deathSource === "bloodPunchWave";
     const unit = Math.max(0.8, enemy.def.height / 2);
     const direction = new Vector3(enemy.pos.x - this.player.pos.x, 0.14, enemy.pos.z - this.player.pos.z);
     if (direction.lengthSquared() < 1e-4) direction.set(0, 0.14, 1);
@@ -592,7 +594,7 @@ export class EncounterSystem {
       });
       pools = 2;
       splats = 5;
-    } else if (enemy.deathSource === "bloodPunch") {
+    } else if (bloodPunchDeath) {
       sever("head");
       sever(Math.random() < 0.5 ? "armL" : "armR");
       if (heavy) sever(Math.random() < 0.5 ? "armL" : "armR");
@@ -698,7 +700,7 @@ export class EncounterSystem {
         ? 0.62
         : reason === "chainsaw"
           ? 0.7
-          : enemy.deathSource === "bloodPunch"
+          : bloodPunchDeath
             ? 0.58
             : boss
             ? 0.48

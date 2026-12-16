@@ -179,21 +179,51 @@ export class AbilitySystem {
   // -------------------------------------------------------------------------
 
   /**
-   * Doom Eternal Blood Punch: consumes two Glory Kill half-charges and detonates
+   * Doom Eternal Blood Punch: requires two Glory Kill half-charges and detonates
    * around the Slayer in two 360-degree spheres. Inner circle kills/breaks weak
-   * points; outer shockwave chips and falters enemies.
-   * Returns true when a punch was actually thrown (charged), even if it hit nothing.
+   * points; outer shockwave deals inferior damage (enough to kill fodder) and falters heavies.
+   * Like the real game, a fully charged punch is only spent when it connects with a
+   * damageable target; swinging at empty air returns false so the caller does a basic melee.
    */
   private tryBloodPunch(player: Player, ctx: AbilityContext): boolean {
     if (player.bloodPunch < BLOOD_PUNCH_MAX || this.punchCooldown > 0) return false;
-    player.bloodPunch = 0;
-    this.punchCooldown = 0.65;
-    this.gloryCooldown = Math.max(this.gloryCooldown, 0.28);
 
-    const fx = { effects: this.effects, audio: this.audio };
     const forward = player.forwardXZ();
     const eyes = player.eyePosition();
     const origin = new Vector3(player.pos.x, player.pos.y + 1.12, player.pos.z);
+    const innerRadius = 1.6;
+    const outerRadius = 4.2;
+    const innerDamage = 275 * player.loadout.damageMultiplier;
+    // Scaled from the real 600 direct / 200 AoE split so the shockwave still kills
+    // this game's 120-HP Imps (and 75-HP Zombies/Soldiers) while heavies survive.
+    const outerDamage = innerDamage * 0.45;
+
+    const targets: { enemy: Enemy; inner: boolean; dx: number; dz: number; dist: number; center: Vector3 }[] = [];
+    for (const enemy of ctx.enemies) {
+      if (!enemy.alive) continue;
+      const enemyCenter = enemy.center();
+      const dx = enemy.pos.x - player.pos.x;
+      const dz = enemy.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > outerRadius + enemy.radius) continue;
+      if (Math.abs(enemyCenter.y - origin.y) > 3.0) continue;
+      if (ctx.world.rayBlocked(eyes, enemyCenter)) continue;
+      targets.push({ enemy, inner: dist <= innerRadius + enemy.radius * 0.35, dx, dz, dist, center: enemyCenter });
+    }
+    let nestTarget: { inner: boolean; center: Vector3 } | null = null;
+    const nest = ctx.nest;
+    if (nest && nest.alive) {
+      const dist = Math.hypot(nest.pos.x - player.pos.x, nest.pos.z - player.pos.z);
+      if (dist <= outerRadius + nest.radius) {
+        nestTarget = { inner: dist <= innerRadius + nest.radius, center: nest.center() };
+      }
+    }
+    if (targets.length === 0 && !nestTarget) return false;
+
+    player.bloodPunch = 0;
+    this.punchCooldown = 0.65;
+    this.gloryCooldown = Math.max(this.gloryCooldown, 0.28);
+    const fx = { effects: this.effects, audio: this.audio };
     player.grantInvulnerability(0.44);
     player.kickFov(0.12);
     this.effects.addShake(0.72);
@@ -205,24 +235,11 @@ export class AbilitySystem {
     this.effects.pulseFlash(origin, "#ff6a3a", 1.55, 0.16);
     this.effects.sparks(origin, "#ff4a2a", 26, 1.8);
 
-    const innerRadius = 1.6;
-    const outerRadius = 4.2;
-    const innerDamage = 275 * player.loadout.damageMultiplier;
-    const outerDamage = innerDamage * 0.22;
-    let hitAny = false;
     let killAny = false;
-    for (const enemy of ctx.enemies) {
-      if (!enemy.alive) continue;
-      const enemyCenter = enemy.center();
-      const dx = enemy.pos.x - player.pos.x;
-      const dz = enemy.pos.z - player.pos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > outerRadius + enemy.radius) continue;
-      if (Math.abs(enemyCenter.y - origin.y) > 3.0) continue;
-      if (ctx.world.rayBlocked(eyes, enemyCenter)) continue;
+    for (const target of targets) {
+      const { enemy, inner, dx, dz, dist, center } = target;
       const before = enemy.alive;
-      const inner = dist <= innerRadius + enemy.radius * 0.35;
-      const point = { x: enemyCenter.x, y: enemyCenter.y, z: enemyCenter.z };
+      const point = { x: center.x, y: center.y, z: center.z };
       if (inner) {
         enemy.takeDamage(innerDamage, {
           point,
@@ -237,24 +254,17 @@ export class AbilitySystem {
         }, fx);
       }
       if (enemy.alive) enemy.falter(inner ? 0.9 : 0.7);
-      hitAny = true;
       if (before && !enemy.alive) killAny = true;
     }
 
-    const nest = ctx.nest;
-    if (nest && nest.alive) {
-      const dist = Math.hypot(nest.pos.x - player.pos.x, nest.pos.z - player.pos.z);
-      if (dist <= outerRadius + nest.radius) {
-        const before = nest.alive;
-        const nestCenter = nest.center();
-        const mult = dist <= innerRadius + nest.radius ? 1.4 : 1.4 * 0.22;
-        nest.takeDamage(innerDamage * mult, nestCenter, fx);
-        hitAny = true;
-        if (before && !nest.alive) killAny = true;
-      }
+    if (nest && nestTarget) {
+      const before = nest.alive;
+      const mult = nestTarget.inner ? 1.4 : 1.4 * 0.45;
+      nest.takeDamage(innerDamage * mult, nestTarget.center, fx);
+      if (before && !nest.alive) killAny = true;
     }
 
-    if (hitAny) this.bus.emit("hitmarker", { weak: false, kill: killAny });
+    this.bus.emit("hitmarker", { weak: false, kill: killAny });
     return true;
   }
 
