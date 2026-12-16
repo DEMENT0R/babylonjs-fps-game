@@ -321,6 +321,22 @@ export class InputManager {
     if (usingGamepad) this.useCount = this.timeNow();
     const recentlyUsedPad = this.timeNow() - this.useCount < 2500;
 
+    // Capture quick key taps even when keydown+keyup both landed between two frames.
+    let keyboardPressed: Set<HeldAction> | null = null;
+    let weaponSlot: number | null = null;
+    for (const code of this.pressedKeys) {
+      if (code.startsWith("Digit")) {
+        const digit = Number(code.slice(5));
+        if (digit >= 1 && digit <= 5) weaponSlot = digit;
+      }
+      const action = KEYBOARD_ACTIONS[code];
+      if (action) {
+        if (!keyboardPressed) keyboardPressed = new Set();
+        keyboardPressed.add(action);
+      }
+    }
+    this.pressedKeys.clear();
+
     const heldState = {} as Record<HeldAction, boolean>;
     const pressedState = {} as Record<HeldAction, boolean>;
     let wheelReleased = false;
@@ -331,10 +347,13 @@ export class InputManager {
       const gamepad = pad.buttons[action];
       const held = kb || touch || gamepad;
       const wasHeld = this.previousHeld[action];
-      const pressed = (held && !wasHeld) || this.touchPressed.has(action);
+      const pressed =
+        (held && !wasHeld) ||
+        this.touchPressed.has(action) ||
+        (keyboardPressed !== null && keyboardPressed.has(action));
       heldState[action] = held;
       pressedState[action] = pressed;
-      if (action === "wheel" && wasHeld && !held) wheelReleased = true;
+      if (action === "wheel" && (wasHeld || pressed) && !held) wheelReleased = true;
       this.previousHeld[action] = held;
     }
 
@@ -347,15 +366,6 @@ export class InputManager {
     this.padPrevPrev = pad.prev;
     const nextPressed = this.touchPressed.has("next") || padNext || wheelNext;
     const prevPressed = this.touchPressed.has("prev") || padPrev || wheelPrev;
-
-    let weaponSlot: number | null = null;
-    for (const code of this.pressedKeys) {
-      if (code.startsWith("Digit")) {
-        const digit = Number(code.slice(5));
-        if (digit >= 1 && digit <= 5) weaponSlot = digit;
-      }
-    }
-    this.pressedKeys.clear();
 
     let lookX = this.mouseDX + this.touchLookDX + pad.lookX;
     let lookY = this.mouseDY + this.touchLookDY + pad.lookY;
