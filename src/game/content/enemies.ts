@@ -234,9 +234,9 @@ export const ENEMIES: EnemyDef[] = [
       { kind: "melee", damage: 14, range: 3.1, cooldown: 1.2, windup: 0.4 },
     ],
     weakPoints: [
-      { id: "cannonL", label: "Левое орудие", offset: [-1.02, 1.68, 0.58], radius: 0.35, multiplier: 1.7, hp: 130, breaksCannon: true },
-      { id: "cannonR", label: "Правое орудие", offset: [1.02, 1.68, 0.58], radius: 0.35, multiplier: 1.7, hp: 130, breaksCannon: true },
-      { id: "head", label: "Голова", offset: [0, 2.25, 0.08], radius: 0.24, multiplier: 1.4 },
+      { id: "cannonL", label: "Левое орудие", offset: [-1.02, 1.52, 0.64], radius: 0.35, multiplier: 1.7, hp: 130, breaksCannon: true },
+      { id: "cannonR", label: "Правое орудие", offset: [1.02, 1.52, 0.64], radius: 0.35, multiplier: 1.7, hp: 130, breaksCannon: true },
+      { id: "head", label: "Голова", offset: [0, 2.22, 0.32], radius: 0.26, multiplier: 1.4 },
     ],
     drops: [
       { item: "healthLarge", chance: 0.4 },
