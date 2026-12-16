@@ -299,7 +299,7 @@ export interface MissionDef {
 
 export type FeedTone = "info" | "warn" | "good" | "glory" | "saw" | "armor";
 
-export interface GameEventMap {
+export type GameEventMap = {
   toast: { text: string; tone?: "info" | "warn" | "good" };
   subtitle: { speaker: string; text: string; duration?: number };
   feed: { text: string; tone?: FeedTone; points?: number };

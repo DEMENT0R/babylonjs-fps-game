@@ -132,3 +132,5 @@ export function createContent(): ContentIndex {
 
 /** Shared immutable content registry. */
 export const CONTENT: ContentIndex = createContent();
+
+export { AMMO_DEFS } from "./weapons";

@@ -1,0 +1,416 @@
+import {
+  Color3,
+  Color4,
+  LinesMesh,
+  Mesh,
+  MeshBuilder,
+  ParticleSystem,
+  Scene,
+  StandardMaterial,
+  Vector3,
+} from "@babylonjs/core";
+import { getParticleTexture, type ParticleTextureKind } from "./world/Textures";
+
+interface TransientMesh {
+  mesh: Mesh;
+  material: StandardMaterial;
+  ttl: number;
+  maxTtl: number;
+  scaleFrom: number;
+  scaleTo: number;
+  baseAlpha: number;
+}
+
+interface ActiveParticles {
+  system: ParticleSystem;
+  ttl: number;
+}
+
+interface ActiveTracer {
+  mesh: LinesMesh;
+  ttl: number;
+  maxTtl: number;
+}
+
+interface BurstOptions {
+  texture: ParticleTextureKind;
+  count: number;
+  color1: string;
+  color2?: string;
+  colorDead?: string;
+  sizeMin: number;
+  sizeMax: number;
+  lifeMin: number;
+  lifeMax: number;
+  speedMin: number;
+  speedMax: number;
+  gravityY?: number;
+  radius?: number;
+  directed?: Vector3;
+  spread?: number;
+  additive?: boolean;
+}
+
+function toColor4(hex: string, alpha: number): Color4 {
+  const color = Color3.FromHexString(hex);
+  return new Color4(color.r, color.g, color.b, alpha);
+}
+
+function flashMaterial(scene: Scene, name: string, color: string, alpha: number, additive: boolean): StandardMaterial {
+  const material = new StandardMaterial(name, scene);
+  material.disableLighting = true;
+  material.emissiveColor = Color3.FromHexString(color);
+  material.diffuseColor = Color3.Black();
+  material.specularColor = Color3.Black();
+  material.alpha = alpha;
+  material.backFaceCulling = false;
+  material.disableDepthWrite = true;
+  return material;
+}
+
+/**
+ * Pool-free but lifecycle-managed visual effects: tracers, muzzle flashes, particle bursts,
+ * explosions, ground rings, spawn portals and camera shake.
+ */
+export class EffectsSystem {
+  private readonly scene: Scene;
+  private readonly transients: TransientMesh[] = [];
+  private readonly particleBursts: ActiveParticles[] = [];
+  private readonly tracers: ActiveTracer[] = [];
+  private shake = 0;
+  private time = 0;
+
+  constructor(scene: Scene) {
+    this.scene = scene;
+  }
+
+  // -------------------------------------------------------------------------
+  // Public spawners
+  // -------------------------------------------------------------------------
+
+  addShake(amount: number): void {
+    this.shake = Math.min(1.6, this.shake + Math.max(0, amount));
+  }
+
+  tracer(from: Vector3, to: Vector3, color: string): void {
+    const line = MeshBuilder.CreateLines("tracer", { points: [from, to] }, this.scene);
+    line.color = Color3.FromHexString(color);
+    line.alpha = 0.85;
+    line.isPickable = false;
+    line.alwaysSelectAsActiveMesh = true;
+    const ttl = 0.075;
+    this.tracers.push({ mesh: line, ttl, maxTtl: ttl });
+  }
+
+  muzzleFlash(position: Vector3, direction: Vector3, color: string, size = 1, color2?: string): void {
+    const point = position.add(direction.scale(0.18));
+    this.flashSphere(point, color, 0.28 * size, 0.55 * size, 0.06, 0.9);
+    this.flashSphere(point.add(direction.scale(0.15)), color2 ?? "#ffe7b0", 0.16 * size, 0.24 * size, 0.045, 0.95);
+    this.burst({
+      texture: "spark",
+      count: Math.round(6 * size),
+      color1: color2 ?? "#ffe7b0",
+      color2: color,
+      sizeMin: 0.04,
+      sizeMax: 0.12,
+      lifeMin: 0.06,
+      lifeMax: 0.16,
+      speedMin: 3,
+      speedMax: 8,
+      directed: direction,
+      spread: 0.45,
+      gravityY: -2,
+      additive: true,
+    }, point);
+  }
+
+  sparks(point: Vector3, color: string, count = 9, power = 1): void {
+    this.burst({
+      texture: "spark",
+      count,
+      color1: "#fff3cf",
+      color2: color,
+      sizeMin: 0.045,
+      sizeMax: 0.12,
+      lifeMin: 0.14,
+      lifeMax: 0.42,
+      speedMin: 2.5 * power,
+      speedMax: 8.5 * power,
+      gravityY: -9,
+      additive: true,
+    }, point);
+    this.flashSphere(point, color, 0.16 * power, 0.42 * power, 0.07, 0.6);
+  }
+
+  blood(point: Vector3, color = "#b51c1c", count = 16, scale = 1): void {
+    this.burst({
+      texture: "blood",
+      count,
+      color1: "#e24a2e",
+      color2: color,
+      colorDead: "#3a0707",
+      sizeMin: 0.08 * scale,
+      sizeMax: 0.24 * scale,
+      lifeMin: 0.28,
+      lifeMax: 0.7,
+      speedMin: 1.5 * scale,
+      speedMax: 6.5 * scale,
+      gravityY: -13,
+      additive: false,
+    }, point);
+    this.flashSphere(point, "#ff5a2a", 0.18 * scale, 0.35 * scale, 0.06, 0.35);
+  }
+
+  impact(point: Vector3, color: string, kind: "metal" | "flesh" | "energy"): void {
+    if (kind === "flesh") {
+      this.blood(point, color, 10, 0.8);
+    } else {
+      this.sparks(point, kind === "energy" ? color : "#ffd28a", kind === "energy" ? 12 : 7, 0.8);
+    }
+  }
+
+  explosion(point: Vector3, radius: number, color: string, style: "fire" | "plasma" | "rocket" = "fire"): void {
+    const hot = style === "plasma" ? "#d9f8ff" : "#fff0b8";
+    this.flashSphere(point, hot, radius * 0.45, radius * 1.15, 0.2, 0.85, true);
+    this.flashSphere(point, color, radius * 0.3, radius * 0.85, 0.28, 0.55, true);
+    this.ringPulse(point, radius * 0.95, color, 0.34, 0.25);
+    this.burst({
+      texture: "spark",
+      count: style === "plasma" ? 30 : 26,
+      color1: hot,
+      color2: color,
+      colorDead: "#5a1c08",
+      sizeMin: 0.08,
+      sizeMax: 0.26,
+      lifeMin: 0.28,
+      lifeMax: 0.8,
+      speedMin: 5,
+      speedMax: 18,
+      gravityY: style === "plasma" ? -1 : -5,
+      additive: true,
+    }, point);
+    this.burst({
+      texture: "smoke",
+      count: style === "plasma" ? 6 : 11,
+      color1: "#3c2c24",
+      color2: "#19120f",
+      colorDead: "#0a0807",
+      sizeMin: radius * 0.25,
+      sizeMax: radius * 0.6,
+      lifeMin: 0.7,
+      lifeMax: 1.5,
+      speedMin: 0.6,
+      speedMax: 2.6,
+      gravityY: 0.6,
+      additive: false,
+    }, point.add(new Vector3(0, 0.4, 0)));
+  }
+
+  ringPulse(point: Vector3, radius: number, color: string, duration = 0.45, startScale = 0.12, vertical = false): void {
+    const torus = MeshBuilder.CreateTorus("ringPulse", { diameter: 2, thickness: 0.09, tessellation: 40 }, this.scene);
+    const material = flashMaterial(this.scene, "ringPulseMat", color, 0.92, true);
+    torus.material = material;
+    torus.isPickable = false;
+    const pos = new Vector3(point.x, Math.max(0.12, point.y + 0.08), point.z);
+    torus.position.copyFrom(pos);
+    if (vertical) torus.rotation.x = Math.PI / 2;
+    torus.scaling.setAll(Math.max(0.05, radius * startScale));
+    this.transients.push({ mesh: torus, material, ttl: duration, maxTtl: duration, scaleFrom: radius * startScale, scaleTo: radius, baseAlpha: 0.92 });
+  }
+
+  spawnPortal(point: Vector3, color: string): void {
+    this.ringPulse(new Vector3(point.x, 0.05, point.z), 1.7, color, 0.7, 0.08);
+    this.flashSphere(point.add(new Vector3(0, 1.1, 0)), color, 0.35, 1.5, 0.38, 0.48);
+    this.burst({
+      texture: "glow",
+      count: 28,
+      color1: color,
+      color2: "#ffe0a0",
+      colorDead: "#3a0a05",
+      sizeMin: 0.1,
+      sizeMax: 0.32,
+      lifeMin: 0.45,
+      lifeMax: 1.0,
+      speedMin: 0.6,
+      speedMax: 3.2,
+      gravityY: 1.6,
+      radius: 0.55,
+      additive: true,
+    }, point.add(new Vector3(0, 0.35, 0)));
+  }
+
+  flameBurst(origin: Vector3, direction: Vector3, color = "#ff8a2a"): void {
+    const ps = this.burst({
+      texture: "glow",
+      count: 70,
+      color1: "#fff1b8",
+      color2: color,
+      colorDead: "#7a1f08",
+      sizeMin: 0.16,
+      sizeMax: 0.52,
+      lifeMin: 0.28,
+      lifeMax: 0.62,
+      speedMin: 6,
+      speedMax: 13,
+      gravityY: 1.5,
+      radius: 0.18,
+      directed: direction,
+      spread: 0.34,
+      additive: true,
+    }, origin.add(direction.scale(0.6)));
+    ps.minAngularSpeed = -1.5;
+    ps.maxAngularSpeed = 1.5;
+    this.flashSphere(origin.add(direction.scale(1.1)), color, 0.5, 2.4, 0.28, 0.32);
+  }
+
+  dashBurst(point: Vector3, color = "#9fe6ff"): void {
+    this.ringPulse(new Vector3(point.x, 0.05, point.z), 0.9, color, 0.28, 0.2);
+    this.burst({
+      texture: "spark",
+      count: 12,
+      color1: "#e9fbff",
+      color2: color,
+      sizeMin: 0.04,
+      sizeMax: 0.11,
+      lifeMin: 0.15,
+      lifeMax: 0.35,
+      speedMin: 1.5,
+      speedMax: 5,
+      gravityY: -1.5,
+      additive: true,
+    }, point.add(new Vector3(0, 0.7, 0)));
+  }
+
+  jumpBurst(point: Vector3, color = "#ffd28a"): void {
+    this.ringPulse(new Vector3(point.x, 0.08, point.z), 0.65, color, 0.3, 0.2);
+  }
+
+  /** Small expanding glow sphere used for pickups and ability feedback. */
+  pulseFlash(point: Vector3, color: string, size = 0.6, ttl = 0.25): void {
+    this.flashSphere(point, color, size * 0.3, size, ttl, 0.55);
+  }
+
+  // -------------------------------------------------------------------------
+  // Frame update
+  // -------------------------------------------------------------------------
+
+  update(dt: number): void {
+    this.time += dt;
+    this.shake = Math.max(0, this.shake - dt * (2.6 + this.shake * 2.2));
+
+    for (let i = this.transients.length - 1; i >= 0; i--) {
+      const item = this.transients[i];
+      item.ttl -= dt;
+      const k = 1 - Math.max(0, item.ttl / item.maxTtl);
+      const scale = item.scaleFrom + (item.scaleTo - item.scaleFrom) * (1 - Math.pow(1 - k, 2.2));
+      item.mesh.scaling.setAll(scale);
+      item.material.alpha = item.baseAlpha * Math.pow(1 - k, 1.3);
+      if (item.ttl <= 0) {
+        item.mesh.dispose(false, false);
+        item.material.dispose(false, false);
+        this.transients.splice(i, 1);
+      }
+    }
+
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tracer = this.tracers[i];
+      tracer.ttl -= dt;
+      tracer.mesh.alpha = Math.max(0, tracer.ttl / tracer.maxTtl) * 0.85;
+      if (tracer.ttl <= 0) {
+        tracer.mesh.dispose(false, false);
+        this.tracers.splice(i, 1);
+      }
+    }
+
+    for (let i = this.particleBursts.length - 1; i >= 0; i--) {
+      const burst = this.particleBursts[i];
+      burst.ttl -= dt;
+      if (burst.ttl <= 0) {
+        burst.system.dispose(false);
+        this.particleBursts.splice(i, 1);
+      }
+    }
+  }
+
+  getShakeOffset(): { x: number; y: number; roll: number } {
+    if (this.shake <= 0.0001) return { x: 0, y: 0, roll: 0 };
+    const s = this.shake;
+    return {
+      x: (Math.sin(this.time * 53.1) + Math.sin(this.time * 37.7) * 0.6) * 0.012 * s,
+      y: (Math.sin(this.time * 47.3 + 1.7) + Math.sin(this.time * 29.1) * 0.5) * 0.014 * s,
+      roll: Math.sin(this.time * 41.3 + 0.5) * 0.02 * s,
+    };
+  }
+
+  clear(): void {
+    for (const item of this.transients) {
+      item.mesh.dispose(false, false);
+      item.material.dispose(false, false);
+    }
+    this.transients.length = 0;
+    for (const tracer of this.tracers) tracer.mesh.dispose(false, false);
+    this.tracers.length = 0;
+    for (const burst of this.particleBursts) burst.system.dispose(false);
+    this.particleBursts.length = 0;
+    this.shake = 0;
+  }
+
+  dispose(): void {
+    this.clear();
+  }
+
+  // -------------------------------------------------------------------------
+  // Internals
+  // -------------------------------------------------------------------------
+
+  private flashSphere(point: Vector3, color: string, fromScale: number, toScale: number, ttl: number, alpha: number, additive = false): void {
+    const sphere = MeshBuilder.CreateSphere("flash", { diameter: 1, segments: 8 }, this.scene);
+    const material = flashMaterial(this.scene, "flashMat", color, alpha, additive);
+    sphere.material = material;
+    sphere.position.copyFrom(point);
+    sphere.scaling.setAll(fromScale);
+    sphere.isPickable = false;
+    sphere.alwaysSelectAsActiveMesh = true;
+    this.transients.push({ mesh: sphere, material, ttl, maxTtl: ttl, scaleFrom: fromScale, scaleTo: toScale, baseAlpha: alpha });
+  }
+
+  private burst(options: BurstOptions, point: Vector3): ParticleSystem {
+    const system = new ParticleSystem("fx", Math.max(4, options.count * 2), this.scene);
+    system.particleTexture = getParticleTexture(this.scene, options.texture);
+    system.emitter = point.clone();
+    const radius = options.radius ?? 0.08;
+    system.minEmitBox = new Vector3(-radius, -radius, -radius);
+    system.maxEmitBox = new Vector3(radius, radius, radius);
+    system.color1 = toColor4(options.color1, 1);
+    system.color2 = toColor4(options.color2 ?? options.color1, 1);
+    system.colorDead = toColor4(options.colorDead ?? "#000000", 0);
+    system.minSize = options.sizeMin;
+    system.maxSize = options.sizeMax;
+    system.minLifeTime = options.lifeMin;
+    system.maxLifeTime = options.lifeMax;
+    system.emitRate = 0;
+    system.manualEmitCount = options.count;
+    system.blendMode = options.additive === false ? ParticleSystem.BLENDMODE_STANDARD : ParticleSystem.BLENDMODE_ADD;
+    if (options.directed) {
+      const dir = options.directed.clone().normalize();
+      const spread = options.spread ?? 0.3;
+      const helper = Math.abs(dir.y) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+      const right = Vector3.Cross(dir, helper).normalize();
+      const up = Vector3.Cross(right, dir).normalize();
+      const minDir = dir.add(right.scale(-spread)).add(up.scale(-spread)).normalize();
+      const maxDir = dir.add(right.scale(spread)).add(up.scale(spread)).normalize();
+      system.direction1 = minDir;
+      system.direction2 = maxDir;
+    } else {
+      system.direction1 = new Vector3(-1, -1, -1);
+      system.direction2 = new Vector3(1, 1, 1);
+    }
+    system.minEmitPower = options.speedMin;
+    system.maxEmitPower = options.speedMax;
+    system.gravity = new Vector3(0, options.gravityY ?? 0, 0);
+    system.updateSpeed = 0.016;
+    system.start();
+    this.particleBursts.push({ system, ttl: options.lifeMax + 0.4 });
+    return system;
+  }
+}
