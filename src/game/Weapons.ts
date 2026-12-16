@@ -125,6 +125,7 @@ export class WeaponSystem {
   private emptyMessageCooldown = 0;
   private hookMessageCooldown = 0;
   private viewmodelVisible = true;
+  private previousId: WeaponId | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -204,8 +205,10 @@ export class WeaponSystem {
     this.unlocked = unique.sort((a, b) => CONTENT.weapons.get(a).slot - CONTENT.weapons.get(b).slot);
     if (selectIfMissing && !this.unlocked.includes(this.currentId)) {
       this.currentId = this.unlocked[0] ?? "shotgun";
+      this.previousId = null;
       this.switching = false;
     }
+    if (this.previousId && !this.unlocked.includes(this.previousId)) this.previousId = null;
     this.syncModelVisibility();
     this.bus.emit("weaponChanged", { weapon: this.currentId });
   }
@@ -223,6 +226,7 @@ export class WeaponSystem {
     this.emptyMessageCooldown = 0;
     this.hookMessageCooldown = 0;
     this.viewmodelVisible = true;
+    this.previousId = null;
     const rt = this.runtimes.get(this.currentId);
     if (rt) {
       rt.recoil = 0;
@@ -260,6 +264,7 @@ export class WeaponSystem {
 
   setCurrent(id: WeaponId): void {
     if (id === this.currentId || !this.unlocked.includes(id)) return;
+    this.previousId = this.currentId;
     this.currentId = id;
     this.switching = true;
     this.switchTimer = 0;
@@ -267,6 +272,15 @@ export class WeaponSystem {
     this.audio.playSfx("weaponSwitch", { volume: 0.55 });
     this.syncModelVisibility();
     this.bus.emit("weaponChanged", { weapon: id });
+  }
+
+  /** Quick-tap weapon wheel: return to the previously equipped weapon (or cycle back). */
+  switchToPrevious(): void {
+    if (this.previousId && this.previousId !== this.currentId && this.unlocked.includes(this.previousId)) {
+      this.setCurrent(this.previousId);
+      return;
+    }
+    this.cycle(-1);
   }
 
   private equipSlot(slot: number): void {
@@ -599,21 +613,7 @@ export class WeaponSystem {
       this.applyKick(def, 0.65);
       this.showMuzzleFlash(rt, alt.color ?? "#ffb02e", 0.8);
 
-      const center = target.center();
-      const beforeAlive = target.alive;
-      const damage = (alt.damage ?? 30) * this.player.loadout.damageMultiplier;
-      target.takeDamage(
-        damage,
-        {
-          point: { x: center.x, y: center.y, z: center.z },
-          direction: { x: 0, y: 0, z: 1 },
-          source: "blast",
-        },
-        { effects: this.effects, audio: this.audio },
-      );
-      if (target.alive) target.ignite(3.2);
-      this.bus.emit("hitmarker", { weak: false, kill: beforeAlive && !target.alive });
-
+      // Doom Eternal base Meathook only pulls the Slayer; no damage, no ignite, no hitmarker.
       const dx = target.pos.x - this.player.pos.x;
       const dz = target.pos.z - this.player.pos.z;
       const distance = Math.hypot(dx, dz);

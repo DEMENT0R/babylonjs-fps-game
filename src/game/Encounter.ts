@@ -488,6 +488,9 @@ export class EncounterSystem {
     } else if (reason === "chainsaw") {
       tone = "saw";
       label = `БЕНЗОПИЛА · ${enemy.def.name}`;
+    } else if (enemy.deathSource === "bloodPunch") {
+      tone = "glory";
+      label = `КРОВАВЫЙ УДАР · ${enemy.def.name}`;
     } else if (reason === "burn") {
       tone = "good";
       label = `СОЖЖЁН · ${enemy.def.name}`;
@@ -501,6 +504,10 @@ export class EncounterSystem {
         if (Math.random() < 0.35) this.spawnDropAt("armorShard", center.x, center.y, center.z, 1);
       } else if (reason === "chainsaw") {
         this.spawnDropAt("ammoCache", center.x, center.y, center.z, Math.max(1, enemy.def.chainsawCost));
+      } else if (enemy.deathSource === "bloodPunch") {
+        // Blood Punch kills drop health, like Glory Kills.
+        this.spawnDropAt(heavy ? "healthLarge" : "healthSmall", center.x, center.y, center.z, 1);
+        if (heavy) this.spawnDropAt("healthSmall", center.x, center.y, center.z, 1);
       } else if (reason === "burn") {
         this.spawnDropAt("armorShard", center.x, center.y, center.z, Math.max(2, Math.round(enemy.def.chainsawCost * 1.6)));
       }
@@ -581,6 +588,21 @@ export class EncounterSystem {
         armor: heavy ? 4 : 2,
         scale: unit * 1.06,
         power: 1.15,
+        direction,
+      });
+      pools = 2;
+      splats = 5;
+    } else if (enemy.deathSource === "bloodPunch") {
+      sever("head");
+      sever(Math.random() < 0.5 ? "armL" : "armR");
+      if (heavy) sever(Math.random() < 0.5 ? "armL" : "armR");
+      effects.blood(center, blood, 38 + Math.round(unit * 12), 1.85 + unit * 0.3);
+      effects.gibBurst(center, blood, {
+        count: 14 + Math.round(unit * 4),
+        bones: 5,
+        armor: heavy ? 5 : 2,
+        scale: unit * 1.02,
+        power: 1.42,
         direction,
       });
       pools = 2;
@@ -676,7 +698,9 @@ export class EncounterSystem {
         ? 0.62
         : reason === "chainsaw"
           ? 0.7
-          : boss
+          : enemy.deathSource === "bloodPunch"
+            ? 0.58
+            : boss
             ? 0.48
             : distToPlayer < 4.2 + enemy.radius
               ? 0.32

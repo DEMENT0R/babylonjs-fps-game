@@ -7,7 +7,7 @@ import type { EffectsSystem } from "./Effects";
 import type { GoreNest } from "./GoreNest";
 import { BASE_BURN_DURATION } from "./loadout";
 import type { NpcRuntime } from "./Npc";
-import type { Player } from "./Player";
+import { BLOOD_PUNCH_MAX, type Player } from "./Player";
 import type { GameEventMap, HitInfo } from "./types";
 import type { ArenaRuntime } from "./world/ArenaBuilder";
 
@@ -38,7 +38,6 @@ export class AbilitySystem {
 
   private gloryCooldown = 0;
   private chainsawCooldown = 0;
-  private interactCooldown = 0;
   private punchCooldown = 0;
 
   constructor(
@@ -50,14 +49,14 @@ export class AbilitySystem {
   update(dt: number, frame: InputFrame, player: Player, ctx: AbilityContext): void {
     this.gloryCooldown = Math.max(0, this.gloryCooldown - dt);
     this.chainsawCooldown = Math.max(0, this.chainsawCooldown - dt);
-    this.interactCooldown = Math.max(0, this.interactCooldown - dt);
     this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     if (player.dead) return;
 
-    if (frame.gloryPressed) this.tryGlory(player, ctx);
+    // E / R3 / GLORY are one context action in Doom Eternal: Glory Kill, interact,
+    // charged Blood Punch, or a weak basic melee when nothing else applies.
+    if (frame.gloryPressed) this.tryContextAction(player, ctx);
     if (frame.chainsawPressed) this.tryChainsaw(player, ctx);
     if (frame.flamePressed) this.tryFlame(player, ctx);
-    if (frame.interactPressed) this.tryInteract(player, ctx);
   }
 
   prompts(player: Player, ctx: AbilityContext): AbilityPrompts {
@@ -66,7 +65,7 @@ export class AbilitySystem {
     const glory = this.findGloryTarget(player, ctx) !== null;
     return {
       glory,
-      bloodPunch: !glory && player.bloodPunch > 0,
+      bloodPunch: !glory && !interactLabel && player.bloodPunch >= BLOOD_PUNCH_MAX,
       interactLabel,
     };
   }
@@ -101,20 +100,30 @@ export class AbilitySystem {
     return best;
   }
 
-  private tryGlory(player: Player, ctx: AbilityContext): void {
+  private tryContextAction(player: Player, ctx: AbilityContext): void {
     if (this.gloryCooldown > 0) return;
     const target = this.findGloryTarget(player, ctx);
-    if (!target) {
-      if (player.bloodPunch > 0) this.tryBloodPunch(player, ctx);
+    if (target) {
+      this.executeGlory(player, target, ctx);
       return;
     }
+    const npc = ctx.npc;
+    if (npc && npc.distanceTo(player.pos.x, player.pos.z) <= 3.5) {
+      this.gloryCooldown = 0.35;
+      npc.interact(this.audio, this.bus, this.effects);
+      return;
+    }
+    if (this.tryBloodPunch(player, ctx)) return;
+    this.tryBasicMelee(player, ctx);
+  }
+
+  private executeGlory(player: Player, target: Enemy, ctx: AbilityContext): void {
     this.gloryCooldown = 0.65;
     const center = target.center();
     const before = target.alive;
     const fx = { effects: this.effects, audio: this.audio };
 
     player.grantInvulnerability(0.95);
-    player.heal(15);
     player.kickFov(0.055);
     this.effects.ringPulse(player.pos, 2.3, "#ffb02e", 0.42, 0.15);
     this.effects.pulseFlash(center, "#ffcf6a", 1.9, 0.28);
@@ -125,39 +134,17 @@ export class AbilitySystem {
     this.rumble?.(0.8, 0.65, 190);
 
     target.kill("glory", fx);
-    player.bloodPunch = 1;
+    // Real Doom Eternal: every Glory Kill gives half a Blood Punch charge (two kills per punch).
+    player.bloodPunch = Math.min(BLOOD_PUNCH_MAX, player.bloodPunch + 1);
     this.bus.emit("hitmarker", { weak: false, kill: before && !target.alive });
   }
 
-  // -------------------------------------------------------------------------
-  // Blood Punch
-  // -------------------------------------------------------------------------
-
-  /** Short-range explosive punch fueled by Glory Kills and Chainsaw kills. */
-  private tryBloodPunch(player: Player, ctx: AbilityContext): void {
-    if (player.bloodPunch <= 0 || this.punchCooldown > 0) return;
-    player.bloodPunch = 0;
-    this.punchCooldown = 0.65;
-    this.gloryCooldown = Math.max(this.gloryCooldown, 0.28);
-
-    const fx = { effects: this.effects, audio: this.audio };
+  /** Weak default melee; its only real purpose is harmless feedback when E hits no context target. */
+  private tryBasicMelee(player: Player, ctx: AbilityContext): void {
+    this.gloryCooldown = 0.32;
     const forward = player.forwardXZ();
-    const eyes = player.eyePosition();
-    const center = new Vector3(player.pos.x + forward.x * 2.0, player.pos.y + 1.12, player.pos.z + forward.z * 2.0);
-    player.grantInvulnerability(0.44);
-    player.kickFov(0.12);
-    this.effects.addShake(0.72);
-    this.audio.playSfx("glory", { volume: 0.98, rate: 0.68 });
-    this.audio.playSfx("hitWeak", { volume: 0.62, rate: 0.55, delay: 0.03 });
-    this.rumble?.(0.9, 0.75, 180);
-    this.effects.ringPulse(player.pos, 3.4, "#ff4a2a", 0.34, 0.1);
-    this.effects.ringPulse(center, 2.2, "#ffd27a", 0.26, 0.16);
-    this.effects.explosion(center, 1.9, "#ff3a1f", "fire");
-    this.effects.blood(center, "#c8201a", 25, 1.45);
-    this.effects.pulseFlash(center, "#ff5a3a", 1.35, 0.18);
-
-    const reach = 5.5;
-    const damage = 260 * player.loadout.damageMultiplier;
+    const eye = player.eyePosition();
+    const fx = { effects: this.effects, audio: this.audio };
     let hitAny = false;
     let killAny = false;
     for (const enemy of ctx.enemies) {
@@ -165,36 +152,110 @@ export class AbilitySystem {
       const dx = enemy.pos.x - player.pos.x;
       const dz = enemy.pos.z - player.pos.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > reach + enemy.radius) continue;
-      if (Math.abs(enemy.center().y - (player.pos.y + 1.15)) > 3.2) continue;
+      if (dist > 2.6 + enemy.radius) continue;
+      if (Math.abs(enemy.center().y - (player.pos.y + 1.15)) > 2.2) continue;
       const facing = dist > 0.01 ? (dx * forward.x + dz * forward.z) / dist : 1;
-      if (facing < -0.05) continue;
-      if (ctx.world.rayBlocked(eyes, enemy.center())) continue;
+      if (facing < 0.25) continue;
+      if (ctx.world.rayBlocked(eye, enemy.center())) continue;
       const before = enemy.alive;
-      enemy.takeDamage(damage, {
+      const center = enemy.center();
+      enemy.takeDamage(12 * player.loadout.damageMultiplier, {
         point: { x: center.x, y: center.y, z: center.z },
         direction: { x: forward.x, y: 0, z: forward.z },
-        source: "blast",
+        source: "melee",
       }, fx);
+      this.effects.blood(center, enemy.bloodColor, 5, 0.55);
+      hitAny = true;
+      if (before && !enemy.alive) killAny = true;
+    }
+    if (hitAny) {
+      this.audio.playSfx("hitWeak", { volume: 0.3, rate: 1.35 });
+      this.bus.emit("hitmarker", { weak: false, kill: killAny });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Blood Punch
+  // -------------------------------------------------------------------------
+
+  /**
+   * Doom Eternal Blood Punch: consumes two Glory Kill half-charges and detonates
+   * around the Slayer in two 360-degree spheres. Inner circle kills/breaks weak
+   * points; outer shockwave chips and falters enemies.
+   * Returns true when a punch was actually thrown (charged), even if it hit nothing.
+   */
+  private tryBloodPunch(player: Player, ctx: AbilityContext): boolean {
+    if (player.bloodPunch < BLOOD_PUNCH_MAX || this.punchCooldown > 0) return false;
+    player.bloodPunch = 0;
+    this.punchCooldown = 0.65;
+    this.gloryCooldown = Math.max(this.gloryCooldown, 0.28);
+
+    const fx = { effects: this.effects, audio: this.audio };
+    const forward = player.forwardXZ();
+    const eyes = player.eyePosition();
+    const origin = new Vector3(player.pos.x, player.pos.y + 1.12, player.pos.z);
+    player.grantInvulnerability(0.44);
+    player.kickFov(0.12);
+    this.effects.addShake(0.72);
+    this.audio.playSfx("glory", { volume: 0.98, rate: 0.68 });
+    this.audio.playSfx("hitWeak", { volume: 0.62, rate: 0.55, delay: 0.03 });
+    this.rumble?.(0.9, 0.75, 180);
+    this.effects.ringPulse(origin, 1.8, "#ff8a2a", 0.3, 0.16);
+    this.effects.ringPulse(origin, 4.3, "#ff3a1f", 0.42, 0.22);
+    this.effects.pulseFlash(origin, "#ff6a3a", 1.55, 0.16);
+    this.effects.sparks(origin, "#ff4a2a", 26, 1.8);
+
+    const innerRadius = 1.6;
+    const outerRadius = 4.2;
+    const innerDamage = 275 * player.loadout.damageMultiplier;
+    const outerDamage = innerDamage * 0.22;
+    let hitAny = false;
+    let killAny = false;
+    for (const enemy of ctx.enemies) {
+      if (!enemy.alive) continue;
+      const enemyCenter = enemy.center();
+      const dx = enemy.pos.x - player.pos.x;
+      const dz = enemy.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > outerRadius + enemy.radius) continue;
+      if (Math.abs(enemyCenter.y - origin.y) > 3.0) continue;
+      if (ctx.world.rayBlocked(eyes, enemyCenter)) continue;
+      const before = enemy.alive;
+      const inner = dist <= innerRadius + enemy.radius * 0.35;
+      const point = { x: enemyCenter.x, y: enemyCenter.y, z: enemyCenter.z };
+      if (inner) {
+        enemy.takeDamage(innerDamage, {
+          point,
+          direction: { x: forward.x, y: 0, z: forward.z },
+          source: "bloodPunch",
+        }, fx);
+      } else {
+        enemy.takeDamage(outerDamage, {
+          point,
+          direction: { x: -dx / Math.max(dist, 0.001), y: 0, z: -dz / Math.max(dist, 0.001) },
+          source: "bloodPunchWave",
+        }, fx);
+      }
+      if (enemy.alive) enemy.falter(inner ? 0.9 : 0.7);
       hitAny = true;
       if (before && !enemy.alive) killAny = true;
     }
 
     const nest = ctx.nest;
     if (nest && nest.alive) {
-      const dx = nest.pos.x - player.pos.x;
-      const dz = nest.pos.z - player.pos.z;
-      const dist = Math.hypot(dx, dz);
-      const facing = dist > 0.01 ? (dx * forward.x + dz * forward.z) / dist : 1;
-      if (dist <= reach + nest.radius && facing > -0.05) {
+      const dist = Math.hypot(nest.pos.x - player.pos.x, nest.pos.z - player.pos.z);
+      if (dist <= outerRadius + nest.radius) {
         const before = nest.alive;
-        nest.takeDamage(damage * 1.4, nest.center(), fx);
+        const nestCenter = nest.center();
+        const mult = dist <= innerRadius + nest.radius ? 1.4 : 1.4 * 0.22;
+        nest.takeDamage(innerDamage * mult, nestCenter, fx);
         hitAny = true;
         if (before && !nest.alive) killAny = true;
       }
     }
 
     if (hitAny) this.bus.emit("hitmarker", { weak: false, kill: killAny });
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -261,7 +322,7 @@ export class AbilitySystem {
     this.rumble?.(0.72, 0.62, 190);
 
     target.kill("chainsaw", { effects: this.effects, audio: this.audio });
-    player.bloodPunch = 1;
+    // Chainsaw refills ammo only; it does not charge Blood Punch.
     this.bus.emit("hitmarker", { weak: false, kill: before && !target.alive });
   }
 
@@ -322,15 +383,4 @@ export class AbilitySystem {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Interaction (VEGA / objectives)
-  // -------------------------------------------------------------------------
-
-  private tryInteract(player: Player, ctx: AbilityContext): void {
-    if (this.interactCooldown > 0) return;
-    const npc = ctx.npc;
-    if (!npc || npc.distanceTo(player.pos.x, player.pos.z) > 3.5) return;
-    this.interactCooldown = 0.35;
-    npc.interact(this.audio, this.bus, this.effects);
-  }
 }

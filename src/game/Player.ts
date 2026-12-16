@@ -25,6 +25,10 @@ const MANTLE_DURATION = 0.24;
 const TERMINAL_FALL = -38;
 const LOOK_RADIANS_PER_PIXEL = 0.0022;
 const DEG = Math.PI / 180;
+/** Two Glory Kills charge one Blood Punch in Doom Eternal. */
+export const BLOOD_PUNCH_MAX = 2;
+/** First chainsaw fuel pip refills over time after the saw is fully depleted. */
+export const CHAINSAW_REFUEL_TIME = 20;
 
 function moveToward(value: number, target: number, maxDelta: number): number {
   if (Math.abs(target - value) <= maxDelta) return target;
@@ -74,9 +78,11 @@ export class Player {
   dashing = false;
   invulnerable = 0;
   chainsawFuel = 1;
+  /** Progress 0..1 toward the automatic first chainsaw fuel pip (only when fuel is 0). */
+  chainsawRefuel = 0;
   flameCooldown = 0;
   flameCooldownMax = BASE_FLAME_COOLDOWN;
-  /** Blood Punch charge (0/1); gained from Glory Kills and Chainsaw executions. */
+  /** Blood Punch charge (0..BLOOD_PUNCH_MAX); each Glory Kill adds one half-charge. */
   bloodPunch = 0;
 
   recoilPitch = 0;
@@ -177,6 +183,7 @@ export class Player {
     this.deathTilt = 0;
     this.landDip = 0;
     this.flameCooldown = 0;
+    this.chainsawRefuel = 0;
     this.bloodPunch = 0;
     this.bobPhase = 0;
     this.bobStrength = 0;
@@ -193,6 +200,8 @@ export class Player {
     this.health = this.maxHealth;
     this.armor = this.maxArmor;
     this.chainsawFuel = this.maxChainsawFuel;
+    this.chainsawRefuel = 0;
+    this.bloodPunch = 0;
     this.dead = false;
     this.deathTilt = 0;
   }
@@ -200,6 +209,7 @@ export class Player {
   resetForNewCampaign(): void {
     this.armor = 25;
     this.chainsawFuel = 1;
+    this.chainsawRefuel = 0;
     this.health = this.maxHealth;
     this.bloodPunch = 0;
     this.dead = false;
@@ -222,6 +232,7 @@ export class Player {
   addChainsawFuel(amount: number): number {
     const applied = Math.min(amount, this.maxChainsawFuel - this.chainsawFuel);
     this.chainsawFuel += applied;
+    if (applied > 0) this.chainsawRefuel = 0;
     return applied;
   }
 
@@ -348,6 +359,17 @@ export class Player {
     this.recoilYaw *= recoilDecay;
     this.fovKick *= Math.exp(-dt * 7.5);
     this.landDip = moveToward(this.landDip, 0, dt * 1.6);
+
+    // Doom Eternal: the first chainsaw pip slowly regenerates after full depletion.
+    if (this.chainsawFuel <= 0) {
+      this.chainsawRefuel = Math.min(1, this.chainsawRefuel + dt / CHAINSAW_REFUEL_TIME);
+      if (this.chainsawRefuel >= 1) {
+        this.chainsawFuel = 1;
+        this.chainsawRefuel = 0;
+      }
+    } else {
+      this.chainsawRefuel = 0;
+    }
 
     if (this.dashCharges < DASH_CHARGES) {
       this.dashProgress += dt;

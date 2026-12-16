@@ -944,6 +944,11 @@ kbd {
   transition: opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
+.ability--punch.is-half {
+  opacity: 0.8;
+  border-bottom-color: rgba(255, 86, 48, 0.6);
+}
+
 .ability--punch.is-charged {
   opacity: 1;
   border-bottom-color: #ff4a2a;

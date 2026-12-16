@@ -62,16 +62,16 @@ const WORLD_CODEX: { title: string; text: string }[] = [
     text: "Вы — последний рубеж Земли. Костюм поглощает часть урона бронёй, а улучшения в Преторском арсенале увеличивают здоровье, броню, боезапас, урон и перезарядку способностей.",
   },
   {
-    title: "Glory Kill",
-    text: "Доведите демона до низкого здоровья, чтобы он оглушился и подсветился синим. Подойдите вплотную и нажмите F (X на геймпаде, GLORY на тачскрине): мгновенное добивание даёт неуязвимость, лечение и выпавшие аптечки.",
+    title: "Glory Kill / контекстное действие",
+    text: "Доведите демона до низкого здоровья, чтобы он оглушился и подсветился синим. Подойдите вплотную и нажмите E (R3 на геймпаде, GLORY на тачскрине): мгновенное добивание даёт неуязвимость на время добивания, аптечки и ползаряда Кровавого удара. E также открывает терминал ВЕГА и добивает демона слабым ударом, если цели для Glory Kill нет.",
   },
   {
     title: "Кровавый удар",
-    text: "Заряжается каждым Glory Kill и казнью бензопилой. Когда заряд готов, нажмите F (X на геймпаде, УДАР на тачскрине) вне цели для добивания: короткий взрывной удар вперёд наносит тяжёлый урон и разрывает демонов в кровавое месиво. Заряд тратится при применении.",
+    text: "Каждые два Glory Kill дают один заряд (индикатор из двух делений). Когда заряды готовы, нажмите E / R3 / УДАР вне цели добивания: круговая ударная волна 360° взрывается вокруг вас. Внутренний круг тяжело ранит, убивает и разрушает слабые точки; внешний круг наносит меньший урон и сбивает атаку. Заряд расходуется при ударе, даже если никто не попал. Бензопила Кровавый удар не заряжает.",
   },
   {
     title: "Бензопила",
-    text: "Мгновенно убивает демона перед вами, тратя 1–3 единицы топлива в зависимости от размера цели, и выбрасывает боеприпасы. Топливо пополняется канистрами. Боссов бензопилой не убить.",
+    text: "Мгновенно убивает демона перед вами и выбрасывает боеприпасы. Имп и зомби стоят 1 топливо, тяжёлые демоны (Какодемон, Рыцарь Ада, Манкубус) — 3. Боссов бензопилой не убить. Если топливо полностью опустело, первая единица автоматически восстанавливается примерно за 20 секунд; канистры пополняют запас быстрее.",
   },
   {
     title: "Огнемёт",
@@ -79,15 +79,15 @@ const WORLD_CODEX: { title: string; text: string }[] = [
   },
   {
     title: "Слабые точки и разрушаемые части",
-    text: "Голова, глаз Какодемона и орудия Манкубуса подсвечиваются при попадании. Точный выстрел Тяжёлой пушки (ПКМ / LT) или мясной крюк Супердробовика разрушают орудия Манкубуса — после этого он лишается стрельбы.",
+    text: "Голова, глаз Какодемона и орудия Манкубуса подсвечиваются при попадании. Точный выстрел Тяжёлой пушки (ПКМ / LT) или Кровавый удар разрушают орудия Манкубуса — после этого он лишается стрельбы. Мясной крюк Супердробовика только подтягивает вас к цели и не наносит урона.",
   },
   {
     title: "Мобильность",
-    text: "Два заряда рывка (Shift / RB) с короткой неуязвимостью, двойной прыжок и автоматический мантл на низкие уступы. Рывок в сторону срывает таран Рыцаря Ада и Тиранa.",
+    text: "Два заряда рывка (Shift / B) без кадров неуязвимости, двойной прыжок и автоматический мантл на низкие уступы. Рывок в сторону помогает уклониться от тарана Рыцаря Ада и Тирана.",
   },
   {
     title: "Колесо оружия",
-    text: "Удерживайте Q / Tab / Y или кнопку КОЛЕСО: время замедляется. Ведите мышь, стик или палец в сторону нужного ствола и отпустите для выбора. Цифры 1–5 переключают оружие мгновенно.",
+    text: "Удерживайте Q / RB или кнопку КОЛЕСО: время замедляется, ведите мышь, стик или палец в сторону нужного ствола и отпустите для выбора. Короткое нажатие Q / RB без выбора переключает на предыдущее оружие. Цифры 1–5 и колесо мыши переключают оружие сразу.",
   },
 ];
 
@@ -448,14 +448,14 @@ export class UI {
             <div class="pips" id="hud-saw-pips"></div>
           </div>
           <div class="ability ability--flame">
-            <span class="ability__key">G</span>
+            <span class="ability__key">R</span>
             <span class="ability__name">ОГНЕМЁТ</span>
             <div class="ability__bar"><i id="hud-flame-fill"></i></div>
           </div>
           <div class="ability ability--punch" id="ability-punch">
-            <span class="ability__key">F</span>
+            <span class="ability__key">E</span>
             <span class="ability__name">УДАР</span>
-            <div class="pips"><span class="pip"><i id="hud-punch-fill" style="width: 0%"></i></span></div>
+            <div class="pips"><span class="pip"><i id="hud-punch-fill-0" style="width: 0%"></i></span><span class="pip"><i id="hud-punch-fill-1" style="width: 0%"></i></span></div>
           </div>
         </div>
 
@@ -469,7 +469,7 @@ export class UI {
           </div>
           <div class="hud__alt" id="hud-alt">
             <span class="hud__alt-tag">ALT-FIRE</span>
-            <span class="hud__alt-name" id="hud-alt-name">ВЗРЫВНОЙ ЗАРЯД</span>
+            <span class="hud__alt-name" id="hud-alt-name">ЛИПКАЯ БОМБА</span>
             <i class="hud__alt-cd" id="hud-alt-cd"></i>
           </div>
           <div class="weapon-chips" id="hud-weapon-chips"></div>
@@ -998,7 +998,7 @@ export class UI {
     this.lastSawKey = "";
     this.lastFlameKey = "";
     this.lastPunchKey = "";
-    this.touch.setGloryMode(false, false);
+    this.touch.setContextMode("glory");
   }
 
   private resetHudCache(): void {
@@ -1274,8 +1274,8 @@ export class UI {
           <div class="touch-preview__item"><b>Свайп справа</b><span>Обзор</span></div>
           <div class="touch-preview__item"><b>ОГОНЬ / ALT</b><span>Основной и альтернативный огонь</span></div>
           <div class="touch-preview__item"><b>ПРЫЖОК / РЫВОК</b><span>Двойной прыжок и заряды рывка</span></div>
-          <div class="touch-preview__item"><b>GLORY / ПИЛА / ОГНЁМ</b><span>Добивание, бензопила, огнемёт</span></div>
-          <div class="touch-preview__item"><b>КОЛЕСО / СМЕНА / II</b><span>Колесо оружия (удерживать и вести палец), следующее оружие, пауза</span></div>
+          <div class="touch-preview__item"><b>ВЕГА / УДАР / ПИЛА / ОГНЁМ</b><span>Контекстное действие (Glory Kill, терминал, Кровавый удар), бензопила, огнемёт</span></div>
+          <div class="touch-preview__item"><b>КОЛЕСО / СМЕНА / II</b><span>Колесо (удерживать и вести; короткое нажатие — прошлое оружие), следующее оружие, пауза</span></div>
         </div>
       `;
     }
@@ -1461,14 +1461,13 @@ export class UI {
       ["Огонь", "ЛКМ", "RT", "ОГОНЬ"],
       ["Alt-fire", "ПКМ", "LT", "ALT"],
       ["Прыжок / двойной", "Space", "A", "ПРЫЖОК"],
-      ["Рывок (2 заряда)", "Shift", "RB", "РЫВОК"],
-      ["Glory Kill", "F", "X", "GLORY"],
-      ["Кровавый удар (заряд)", "F без цели Glory", "X без цели Glory", "GLORY / УДАР"],
-      ["Взаимодействие", "E", "X", "GLORY"],
-      ["Бензопила", "C", "B", "ПИЛА"],
-      ["Огнемёт", "G", "LB", "ОГНЁМ"],
-      ["Колесо оружия", "Q / Tab (удерживать)", "Y (удерживать)", "КОЛЕСО (удерживать + вести)"],
-      ["Смена оружия", "1–5 / колесо мыши", "D-pad ← →", "СМЕНА"],
+      ["Рывок (2 заряда)", "Shift", "B", "РЫВОК"],
+      ["Glory Kill / действие", "E", "R3 (нажатие стика)", "GLORY / ВЕГА"],
+      ["Кровавый удар (2 заряда)", "E без цели", "R3 без цели", "GLORY → УДАР"],
+      ["Бензопила", "C", "X", "ПИЛА"],
+      ["Огнемёт", "R", "Y", "ОГНЁМ"],
+      ["Колесо оружия", "Q или Tab (удерживать)", "RB (удерживать)", "КОЛЕСО (удерживать + вести)"],
+      ["Смена оружия", "1–5, колесо мыши; Q — прошлое", "RB (короткое нажатие)", "СМЕНА"],
       ["Пауза", "Esc", "Start", "II"],
       ["Меню и настройки", "Tab / Enter / Esc", "D-pad/стик · A · B · LB/RB", "Касание"],
     ];
@@ -1485,9 +1484,11 @@ export class UI {
             </table>
           </div>
           <div class="controls-notes">
-            <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели и поджигает. Огнемёт роняет броню, бензопила — патроны. Glory Kill лечит и даёт неуязвимость и заряд Кровавого удара.</p></div>
-            <div><h4>Кровавый удар</h4><p>Glory Kill и казнь бензопилой заряжают Кровавый удар. Когда заряд готов, F / X / УДАР без цели добивания выпускает взрывной удар вперёд: тяжёлый урон по демонам перед вами и гора кровавых кусков. Заряд тратится при ударе.</p></div>
-            <div><h4>Мобильность</h4><p>Рывок с двумя зарядами даёт короткую неуязвимость, двойной прыжок и мантл помогают забираться на укрытия. Колесо оружия замедляет время.</p></div>
+            <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели без урона. Огнемёт роняет броню, бензопила — патроны. Glory Kill даёт аптечки и ползаряда Кровавого удара.</p></div>
+            <div><h4>Кровавый удар</h4><p>Каждые два Glory Kill дают заряд. Когда заряды готовы, E / R3 / УДАР без цели добивания выпускает круговую волну 360°: внутренний круг убивает и ломает слабые точки, внешний — наносит меньший урон и сбивает атаку. Заряд тратится при ударе. Бензопила его не заряжает.</p></div>
+            <div><h4>Мобильность</h4><p>Рывок с двумя зарядами не даёт кадров неуязвимости; двойной прыжок и мантл помогают забираться на укрытия. Колесо оружия замедляет время. Короткое нажатие колеса переключает на предыдущий ствол.</p></div>
+            <div><h4>Границы арсенала</h4><p>В игре пять основных стволов и один alt-режим на ствол. Equipment Launcher (гранаты/лёд), Ballista, Chaingun, BFG и Crucible в эту версию не входят; LB на геймпаде не используется.</p></div>
+            <div><h4>Бензопила</h4><p>Имп и зомби — 1 топливо, Какодемон, Рыцарь Ада и Манкубус — 3. После полного опустошения первая единица восстанавливается примерно за 20 секунд.</p></div>
             <div><h4>Геймпад</h4><p>Подключите контроллер и нажмите любую кнопку. Поддерживаются вибрация и горячее подключение. Чувствительность и инверсия оси Y — в настройках.</p></div>
             <div><h4>Интерфейс с геймпада</h4><p>D-pad или левый стик — переход по пунктам, A — выбрать/переключить, B — назад, LB/RB — вкладки настроек и кодекса. В настройках D-pad влево/вправо меняет значение слайдера, списка или переключателя. Start — пауза и возобновление.</p></div>
           </div>
@@ -1787,11 +1788,14 @@ export class UI {
       });
     }
     const fuel = Math.max(0, Math.min(player.maxChainsawFuel, player.chainsawFuel));
-    const sawKey = `${fuel}`;
+    const refuel = Math.max(0, Math.min(1, player.chainsawRefuel));
+    const sawKey = `${fuel}|${Math.round(refuel * 50)}`;
     if (sawKey !== this.lastSawKey) {
       this.lastSawKey = sawKey;
       this.hudSawPips.querySelectorAll<HTMLElement>(".pip > i").forEach((pip, index) => {
-        pip.style.width = `${index < fuel ? 100 : 0}%`;
+        let pct = index < fuel ? 100 : 0;
+        if (fuel <= 0 && index === 0) pct = refuel * 100;
+        pip.style.width = `${pct}%`;
       });
     }
     const flameFrac = player.flameCooldownMax > 0 ? 1 - Math.max(0, Math.min(1, player.flameCooldown / player.flameCooldownMax)) : 1;
@@ -1801,11 +1805,17 @@ export class UI {
       this.hudFlameFill.style.width = `${flameFrac * 100}%`;
       this.hudFlameFill.parentElement?.classList.toggle("is-ready", flameFrac >= 1);
     }
-    const punchKey = player.bloodPunch > 0 ? "1" : "0";
+    const punchCharge = Math.max(0, Math.min(2, Math.round(player.bloodPunch)));
+    const punchKey = `${punchCharge}`;
     if (punchKey !== this.lastPunchKey) {
       this.lastPunchKey = punchKey;
-      this.el("ability-punch").classList.toggle("is-charged", player.bloodPunch > 0);
-      this.el("hud-punch-fill").style.width = player.bloodPunch > 0 ? "100%" : "0%";
+      const ability = this.el("ability-punch");
+      ability.classList.toggle("is-charged", punchCharge >= 2);
+      ability.classList.toggle("is-half", punchCharge === 1);
+      for (let i = 0; i < 2; i++) {
+        const fill = this.el(`hud-punch-fill-${i}`);
+        fill.style.width = i < punchCharge ? "100%" : "0%";
+      }
     }
   }
 
@@ -1813,8 +1823,7 @@ export class UI {
     const game = this.game;
     const enc = game.encounter;
     let prompt = "";
-    let gloryAvailable = false;
-    let punchReady = false;
+    let contextMode: "glory" | "punch" | "interact" = "glory";
     if (game.world && enc.state === "active") {
       const prompts = game.abilities.prompts(game.player, {
         world: game.world,
@@ -1822,15 +1831,19 @@ export class UI {
         nest: enc.nest,
         npc: enc.npc,
       });
-      gloryAvailable = prompts.glory;
-      punchReady = prompts.bloodPunch;
-      const parts: string[] = [];
-      if (prompts.glory) parts.push(this.touchActive ? "GLORY KILL" : "F · GLORY KILL");
-      if (prompts.bloodPunch) parts.push(this.touchActive ? "УДАР" : "F · КРОВАВЫЙ УДАР");
-      if (prompts.interactLabel) parts.push(this.touchActive ? prompts.interactLabel : `E · ${prompts.interactLabel}`);
-      prompt = parts.join("   ·   ");
+      // Single context action, same priority as AbilitySystem: Glory Kill > VEGA terminal > Blood Punch.
+      if (prompts.glory) {
+        contextMode = "glory";
+        prompt = this.touchActive ? "GLORY KILL" : "E · GLORY KILL";
+      } else if (prompts.interactLabel) {
+        contextMode = "interact";
+        prompt = this.touchActive ? prompts.interactLabel : `E · ${prompts.interactLabel}`;
+      } else if (prompts.bloodPunch) {
+        contextMode = "punch";
+        prompt = this.touchActive ? "УДАР" : "E · КРОВАВЫЙ УДАР";
+      }
     }
-    this.touch.setGloryMode(gloryAvailable, punchReady);
+    this.touch.setContextMode(contextMode);
     if (prompt !== this.lastPrompt) {
       this.lastPrompt = prompt;
       this.setText(this.hudPrompt, prompt);

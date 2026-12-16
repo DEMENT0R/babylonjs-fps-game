@@ -43,7 +43,7 @@ export class TouchControls {
   private readonly stick: HTMLElement;
   private readonly knob: HTMLElement;
   private readonly gloryButton: HTMLButtonElement | null;
-  private gloryMode: "glory" | "punch" = "glory";
+  private contextMode: "glory" | "punch" | "interact" = "glory";
 
   constructor(host: HTMLElement, input: InputManager, onPause: () => void) {
     this.input = input;
@@ -100,15 +100,15 @@ export class TouchControls {
     if (!visible) this.releaseAll();
   }
 
-  /** GLORY button doubles as BLOOD PUNCH when a charge is ready and no demon is staggered nearby. */
-  setGloryMode(gloryAvailable: boolean, punchReady: boolean): void {
-    const mode = gloryAvailable ? "glory" : punchReady ? "punch" : "glory";
-    if (mode === this.gloryMode) return;
-    this.gloryMode = mode;
+  /** GLORY button is the touch context action: Glory Kill, VEGA interact, Blood Punch or basic melee. */
+  setContextMode(mode: "glory" | "punch" | "interact"): void {
+    if (mode === this.contextMode) return;
+    this.contextMode = mode;
     const button = this.gloryButton;
     if (!button) return;
-    button.textContent = mode === "punch" ? "УДАР" : "GLORY";
+    button.textContent = mode === "punch" ? "УДАР" : mode === "interact" ? "ВЕГА" : "GLORY";
     button.classList.toggle("is-punch", mode === "punch");
+    button.classList.toggle("is-interact", mode === "interact");
   }
 
   dispose(): void {

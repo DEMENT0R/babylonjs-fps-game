@@ -73,8 +73,9 @@ export class Enemy {
   readonly maxHp: number;
   readonly weakPoints: WeakPointRuntime[];
   readonly bloodColor: string;
-  /** Weak point and raw damage of the lethal hit, used for headshots and overkill gore. */
+  /** Weak point, source and raw damage of the lethal hit, used for headshots, overkill gore and health drops. */
   deathWeakPoint: string | null = null;
+  deathSource: HitInfo["source"] | null = null;
   deathDamage = 0;
 
   hp: number;
@@ -188,12 +189,22 @@ export class Enemy {
       }
     }
 
+    // Blood Punch crushes every breakable weak point (e.g. both Mancubus cannons) like a Precision Bolt.
+    if (info.source === "bloodPunch") {
+      for (const wp of [...this.weakPoints]) {
+        if (wp.destroyed || wp.maxHp <= 0) continue;
+        wp.hp -= damage;
+        if (wp.hp <= 0) this.destroyWeakPoint(wp, fx);
+      }
+    }
+
     this.hp = Math.max(0, this.hp - damage);
     this.hitFlash = Math.max(this.hitFlash, info.source === "burn" ? 0.35 : 1);
 
     if (this.hp <= 0) {
       const reason: DeathReason = info.source === "burn" ? "burn" : "damage";
       this.deathWeakPoint = info.weakPointId ?? null;
+      this.deathSource = info.source;
       this.deathDamage = damage;
       this.die(reason);
       return;
@@ -217,8 +228,20 @@ export class Enemy {
   kill(reason: DeathReason, _fx: EnemyFx): void {
     if (!this.alive) return;
     this.deathWeakPoint = null;
+    this.deathSource = null;
     this.deathDamage = 0;
     this.die(reason);
+  }
+
+  /** Brief interruption from shockwaves (Blood Punch outer circle); does not stagger into a Glory Kill. */
+  falter(seconds = 0.75): void {
+    if (!this.alive || this.state === "dead" || this.state === "stagger" || this.state === "spawning") return;
+    this.state = "recover";
+    this.stateTimer = Math.max(this.stateTimer, seconds);
+    this.activeAttack = null;
+    this.chargeAttack = null;
+    this.chargeTimer = 0;
+    this.walkMoving = 0;
   }
 
   /** Hides a body part on the model and returns its world position for a flying gib. */

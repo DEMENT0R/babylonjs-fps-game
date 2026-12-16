@@ -325,7 +325,7 @@ export interface HitInfo {
   weakPointLabel?: string;
   point: { x: number; y: number; z: number };
   direction: { x: number; y: number; z: number };
-  source: "hitscan" | "projectile" | "blast" | "burn" | "melee";
+  source: "hitscan" | "projectile" | "blast" | "burn" | "melee" | "bloodPunch" | "bloodPunchWave";
 }
 
 export interface StaticHit {
