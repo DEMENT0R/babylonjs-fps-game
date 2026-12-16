@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0706" />
+    <meta name="description" content="ETERNAL FRONTIER — браузерный арена-FPS в духе Doom Eternal на Babylon.js" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>ETERNAL FRONTIER</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" touch-action="none"></canvas>
+      <div id="boot" class="boot">
+        <div class="boot__sigil">EF</div>
+        <div class="boot__title">ETERNAL FRONTIER</div>
+        <div class="boot__bar"><span id="boot-progress"></span></div>
+        <div class="boot__status" id="boot-status">Пробуждение арены…</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
