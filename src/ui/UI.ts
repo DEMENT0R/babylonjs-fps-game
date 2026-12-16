@@ -1,0 +1,1785 @@
+import type { Game } from "../core/Game";
+import type { GameSettings } from "../core/Settings";
+import { CONTENT } from "../game/content";
+import { nextUpgradeCost, upgradeLevel } from "../game/loadout";
+import type { ArenaDef, EnemyId, MissionDef, QuestDef, UpgradeId, WeaponDef, WeaponId } from "../game/types";
+import { shouldUseTouchControls, TouchControls } from "./TouchControls";
+
+type OverlayName = "none" | "menu" | "paused" | "dead" | "cleared" | "victory";
+type PanelName = "settings" | "arsenal" | "codex" | "controls" | "confirm";
+type SettingsTab = "game" | "video" | "audio" | "controls" | "touch";
+type CodexTab = "enemies" | "weapons" | "world";
+
+interface SubtitleEntry {
+  speaker: string;
+  text: string;
+  remaining: number;
+}
+
+const PANEL_TITLES: Record<Exclude<PanelName, "confirm">, string> = {
+  settings: "НАСТРОЙКИ",
+  arsenal: "ПРЕТОРСКИЙ АРСЕНАЛ",
+  codex: "КОДЕКС",
+  controls: "УПРАВЛЕНИЕ",
+};
+
+const CODEX_TABS: { id: CodexTab; label: string }[] = [
+  { id: "enemies", label: "ДЕМОНЫ" },
+  { id: "weapons", label: "ОРУЖИЕ" },
+  { id: "world", label: "МИР И МЕХАНИКИ" },
+];
+
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: "game", label: "ИГРА" },
+  { id: "video", label: "ВИДЕО" },
+  { id: "audio", label: "ЗВУК" },
+  { id: "controls", label: "УПРАВЛЕНИЕ" },
+  { id: "touch", label: "ТАЧ" },
+];
+
+const WORLD_CODEX: { title: string; text: string }[] = [
+  {
+    title: "Палач и Преторский костюм",
+    text: "Вы — последний рубеж Земли. Костюм поглощает часть урона бронёй, а улучшения в Преторском арсенале увеличивают здоровье, броню, боезапас, урон и перезарядку способностей.",
+  },
+  {
+    title: "Glory Kill",
+    text: "Доведите демона до низкого здоровья, чтобы он оглушился и подсветился синим. Подойдите вплотную и нажмите F (X на геймпаде, GLORY на тачскрине): мгновенное добивание даёт неуязвимость, лечение и выпавшие аптечки.",
+  },
+  {
+    title: "Бензопила",
+    text: "Мгновенно убивает демона перед вами, тратя 1–3 единицы топлива в зависимости от размера цели, и выбрасывает боеприпасы. Топливо пополняется канистрами. Боссов бензопилой не убить.",
+  },
+  {
+    title: "Огнемёт",
+    text: "Поджигает демонов в конусе перед вами. Горящие враги роняют осколки брони при каждом тике горения и при гибели. Идеально сочетается с дробовиком и плазмой.",
+  },
+  {
+    title: "Слабые точки и разрушаемые части",
+    text: "Голова, глаз Какодемона и орудия Манкубуса подсвечиваются при попадании. Точный выстрел Тяжёлой пушки (ПКМ / LT) или мясной крюк Супердробовика разрушают орудия Манкубуса — после этого он лишается стрельбы.",
+  },
+  {
+    title: "Мобильность",
+    text: "Два заряда рывка (Shift / RB) с короткой неуязвимостью, двойной прыжок и автоматический мантл на низкие уступы. Рывок в сторону срывает таран Рыцаря Ада и Тиранa.",
+  },
+  {
+    title: "Колесо оружия",
+    text: "Удерживайте Q / Tab / Y или кнопку КОЛЕСО: время замедляется. Ведите мышь, стик или палец в сторону нужного ствола и отпустите для выбора. Цифры 1–5 переключают оружие мгновенно.",
+  },
+];
+
+function esc(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function formatTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${minutes}:${secs.toString().padStart(2, "0")}`;
+}
+
+function formatSetting(key: keyof GameSettings, value: number): string {
+  if (key === "sensitivity") return `${value.toFixed(2)}×`;
+  if (key === "fov") return `${Math.round(value)}°`;
+  if (key === "renderScale") return `${Math.round(value * 100)}%`;
+  if (key === "crosshairSize") return `${value.toFixed(2)}×`;
+  return `${Math.round(value * 100)}%`;
+}
+
+function rangeRow(
+  key: keyof GameSettings,
+  label: string,
+  min: number,
+  max: number,
+  step: number,
+  value: number,
+  hint = "",
+): string {
+  return `
+    <label class="setting-row">
+      <span class="setting-row__text"><span>${esc(label)}</span>${hint ? `<small>${esc(hint)}</small>` : ""}</span>
+      <input type="range" data-setting="${key}" min="${min}" max="${max}" step="${step}" value="${value}" />
+      <output data-output="${key}">${formatSetting(key, value)}</output>
+    </label>`;
+}
+
+function toggleRow(key: keyof GameSettings, label: string, hint: string, value: boolean): string {
+  return `
+    <label class="setting-row setting-row--toggle">
+      <span class="setting-row__text"><span>${esc(label)}</span><small>${esc(hint)}</small></span>
+      <input type="checkbox" data-setting="${key}" ${value ? "checked" : ""} />
+      <span class="toggle-pill" aria-hidden="true"></span>
+    </label>`;
+}
+
+function selectRow(
+  key: keyof GameSettings,
+  label: string,
+  hint: string,
+  value: string,
+  options: { value: string; label: string }[],
+): string {
+  return `
+    <label class="setting-row setting-row--select">
+      <span class="setting-row__text"><span>${esc(label)}</span><small>${esc(hint)}</small></span>
+      <select data-setting="${key}">
+        ${options.map((opt) => `<option value="${opt.value}" ${opt.value === value ? "selected" : ""}>${esc(opt.label)}</option>`).join("")}
+      </select>
+    </label>`;
+}
+
+/**
+ * All DOM UI outside the WebGL canvas: HUD, main menu, pause/death/complete/victory
+ * overlays, settings/arsenal/codex/controls panels, weapon wheel and touch controls.
+ */
+export class UI {
+  private readonly root: HTMLDivElement;
+  private readonly touch: TouchControls;
+
+  private lastOverlay: OverlayName = "none";
+  private panel: PanelName | null = null;
+  private settingsTab: SettingsTab = "game";
+  private codexTab: CodexTab = "enemies";
+  private codexSelected: Record<CodexTab, string> = {
+    enemies: "imp",
+    weapons: "shotgun",
+    world: "",
+  };
+  private hudVisible = false;
+  private touchActive = false;
+  private touchPaused = false;
+
+  private currentMission: MissionDef | null = null;
+  private currentArena: ArenaDef | null = null;
+  private currentQuest: QuestDef | null = null;
+
+  private briefingTimer = 0;
+  private subtitleQueue: SubtitleEntry[] = [];
+  private subtitleCurrent: SubtitleEntry | null = null;
+
+  private hitmarkerTimer: number | null = null;
+  private readonly cachedText = new WeakMap<HTMLElement, string>();
+  private lastDashKey = "";
+  private lastSawKey = "";
+  private lastFlameKey = "";
+  private lastPrompt = "";
+  private lastComboKey = "";
+  private lastBossKey = "";
+  private lastWeaponHud = "";
+  private weaponChipEls = new Map<WeaponId, HTMLButtonElement>();
+  private wheelSignature = "";
+  private wheelItemEls = new Map<WeaponId, HTMLElement>();
+  private wheelVisible = false;
+  private wheelSelected: WeaponId = "shotgun";
+  private wheelHeader: HTMLElement | null = null;
+  private wheelCenterName: HTMLElement | null = null;
+  private wheelCenterDesc: HTMLElement | null = null;
+  private wheelCenterAlt: HTMLElement | null = null;
+  private lastFpsText = "";
+  private lastTokens = "";
+
+  // Cached HUD nodes.
+  private readonly hud: HTMLElement;
+  private readonly hudMission: HTMLElement;
+  private readonly hudArena: HTMLElement;
+  private readonly hudObjectiveTitle: HTMLElement;
+  private readonly hudObjectiveDetail: HTMLElement;
+  private readonly hudHealth: HTMLElement;
+  private readonly hudArmor: HTMLElement;
+  private readonly hudHealthFill: HTMLElement;
+  private readonly hudArmorFill: HTMLElement;
+  private readonly hudLowHealth: HTMLElement;
+  private readonly hudDamage: HTMLElement;
+  private readonly hudTokens: HTMLElement;
+  private readonly hudFps: HTMLElement;
+  private readonly hudScore: HTMLElement;
+  private readonly hudWeaponName: HTMLElement;
+  private readonly hudAmmo: HTMLElement;
+  private readonly hudAmmoMax: HTMLElement;
+  private readonly hudAmmoType: HTMLElement;
+  private readonly hudAlt: HTMLElement;
+  private readonly hudAltName: HTMLElement;
+  private readonly hudAltCd: HTMLElement;
+  private readonly hudWeaponChips: HTMLElement;
+  private readonly hudDashPips: HTMLElement;
+  private readonly hudSawPips: HTMLElement;
+  private readonly hudFlameFill: HTMLElement;
+  private readonly hudPrompt: HTMLElement;
+  private readonly hudCombo: HTMLElement;
+  private readonly hudComboCount: HTMLElement;
+  private readonly hudComboTimer: HTMLElement;
+  private readonly hudSubtitle: HTMLElement;
+  private readonly hudSubtitleSpeaker: HTMLElement;
+  private readonly hudSubtitleText: HTMLElement;
+  private readonly hudFeed: HTMLElement;
+  private readonly hudToasts: HTMLElement;
+  private readonly hudBriefing: HTMLElement;
+  private readonly hudBoss: HTMLElement;
+  private readonly bossName: HTMLElement;
+  private readonly bossFill: HTMLElement;
+  private readonly damageDirs: HTMLElement;
+  private readonly hudHitmarker: HTMLElement;
+  private readonly hudPointerHint: HTMLElement;
+  private readonly hudCrosshair: HTMLElement;
+  private readonly wheelRoot: HTMLElement;
+  private readonly wheelRing: HTMLElement;
+  private readonly overlays: HTMLElement[];
+  private readonly screenMenu: HTMLElement;
+  private readonly screenPause: HTMLElement;
+  private readonly screenDeath: HTMLElement;
+  private readonly screenCleared: HTMLElement;
+  private readonly screenVictory: HTMLElement;
+  private readonly panelLayer: HTMLElement;
+  private readonly panelShell: HTMLElement;
+  private readonly menuContinue: HTMLButtonElement;
+  private readonly menuProgress: HTMLElement;
+
+  constructor(private readonly game: Game) {
+    const host = document.querySelector<HTMLElement>("#app") ?? document.body;
+    this.root = document.createElement("div");
+    this.root.id = "ui-layer";
+    host.appendChild(this.root);
+    this.root.innerHTML = this.buildShell();
+    this.hud = this.el("hud");
+    this.hudMission = this.el("hud-mission");
+    this.hudArena = this.el("hud-arena");
+    this.hudObjectiveTitle = this.el("hud-objective-title");
+    this.hudObjectiveDetail = this.el("hud-objective-detail");
+    this.hudHealth = this.el("hud-health");
+    this.hudArmor = this.el("hud-armor");
+    this.hudHealthFill = this.el("hud-health-fill");
+    this.hudArmorFill = this.el("hud-armor-fill");
+    this.hudLowHealth = this.el("hud-low-health");
+    this.hudDamage = this.el("hud-damage");
+    this.hudTokens = this.el("hud-tokens");
+    this.hudFps = this.el("hud-fps");
+    this.hudScore = this.el("hud-score");
+    this.hudWeaponName = this.el("hud-weapon-name");
+    this.hudAmmo = this.el("hud-ammo");
+    this.hudAmmoMax = this.el("hud-ammo-max");
+    this.hudAmmoType = this.el("hud-ammo-type");
+    this.hudAlt = this.el("hud-alt");
+    this.hudAltName = this.el("hud-alt-name");
+    this.hudAltCd = this.el("hud-alt-cd");
+    this.hudWeaponChips = this.el("hud-weapon-chips");
+    this.hudDashPips = this.el("hud-dash-pips");
+    this.hudSawPips = this.el("hud-saw-pips");
+    this.hudFlameFill = this.el("hud-flame-fill");
+    this.hudPrompt = this.el("hud-prompt");
+    this.hudCombo = this.el("hud-combo");
+    this.hudComboCount = this.el("hud-combo-count");
+    this.hudComboTimer = this.el("hud-combo-timer");
+    this.hudSubtitle = this.el("hud-subtitle");
+    this.hudSubtitleSpeaker = this.el("hud-subtitle-speaker");
+    this.hudSubtitleText = this.el("hud-subtitle-text");
+    this.hudFeed = this.el("hud-feed");
+    this.hudToasts = this.el("hud-toasts");
+    this.hudBriefing = this.el("hud-briefing");
+    this.hudBoss = this.el("hud-boss");
+    this.bossName = this.el("boss-name");
+    this.bossFill = this.el("boss-fill");
+    this.damageDirs = this.el("damage-dirs");
+    this.hudHitmarker = this.el("hud-hitmarker");
+    this.hudPointerHint = this.el("hud-pointer-hint");
+    this.hudCrosshair = this.el("hud-crosshair");
+    this.wheelRoot = this.el("weapon-wheel");
+    this.wheelRing = this.el("wheel-ring");
+    this.overlays = [...this.root.querySelectorAll<HTMLElement>(".overlay")];
+    this.screenMenu = this.el("screen-menu");
+    this.screenPause = this.el("screen-pause");
+    this.screenDeath = this.el("screen-death");
+    this.screenCleared = this.el("screen-cleared");
+    this.screenVictory = this.el("screen-victory");
+    this.panelLayer = this.el("panel-layer");
+    this.panelShell = this.el("panel-shell");
+    this.menuContinue = this.el<HTMLButtonElement>("menu-continue");
+    this.menuProgress = this.el("menu-progress");
+
+    this.buildWeaponChips();
+    this.buildPips();
+    this.bindStaticEvents();
+    this.bindPanelDelegates();
+    this.subscribeEvents();
+
+    const touchHost = this.el("touch-host");
+    this.touch = new TouchControls(touchHost, this.game.input, () => this.game.pause());
+    this.touchActive = shouldUseTouchControls(this.game.settings.value);
+    this.applyVisualSettings();
+    this.syncSettingsPanel();
+  }
+
+  // -------------------------------------------------------------------------
+  // DOM shell
+  // -------------------------------------------------------------------------
+
+  private buildShell(): string {
+    return `
+      <div id="hud" class="hud" aria-live="off">
+        <div class="hud__objective">
+          <div class="hud__mission" id="hud-mission">МИССИЯ 1 · ЗЕМЛЯ ПОД УДАРОМ</div>
+          <div class="hud__arena" id="hud-arena">АРЕНА · ЛИТЕЙНЫЙ ДВОР</div>
+          <div class="hud__objective-title" id="hud-objective-title">ЦЕЛЬ</div>
+          <div class="hud__objective-detail" id="hud-objective-detail">—</div>
+        </div>
+
+        <div class="hud__meta">
+          <div class="hud__tokens"><span>ОЧКИ АРСЕНАЛА</span><b id="hud-tokens">0</b></div>
+          <div class="hud__fps" id="hud-fps"></div>
+        </div>
+
+        <div class="hud__vitals">
+          <div class="vital vital--armor">
+            <div class="vital__head"><span class="vital__label">БРОНЯ</span><b id="hud-armor">0</b></div>
+            <div class="vital__bar"><i id="hud-armor-fill"></i></div>
+          </div>
+          <div class="vital vital--health">
+            <div class="vital__head"><span class="vital__label">ЗДОРОВЬЕ</span><b id="hud-health">100</b></div>
+            <div class="vital__bar"><i id="hud-health-fill"></i></div>
+          </div>
+        </div>
+
+        <div class="hud__abilities">
+          <div class="ability ability--dash">
+            <span class="ability__key">SHIFT</span>
+            <span class="ability__name">РЫВОК</span>
+            <div class="pips" id="hud-dash-pips"></div>
+          </div>
+          <div class="ability ability--saw">
+            <span class="ability__key">C</span>
+            <span class="ability__name">БЕНЗОПИЛА</span>
+            <div class="pips" id="hud-saw-pips"></div>
+          </div>
+          <div class="ability ability--flame">
+            <span class="ability__key">G</span>
+            <span class="ability__name">ОГНЕМЁТ</span>
+            <div class="ability__bar"><i id="hud-flame-fill"></i></div>
+          </div>
+        </div>
+
+        <div class="hud__prompt" id="hud-prompt"></div>
+
+        <div class="hud__weapon">
+          <div class="hud__weapon-name" id="hud-weapon-name">БОЕВОЙ ДРОБОВИК</div>
+          <div class="hud__ammo-row">
+            <b class="hud__ammo" id="hud-ammo">24</b>
+            <span class="hud__ammo-meta"><em id="hud-ammo-max">/ 24</em><small id="hud-ammo-type">ДРОБЬ</small></span>
+          </div>
+          <div class="hud__alt" id="hud-alt">
+            <span class="hud__alt-tag">ALT-FIRE</span>
+            <span class="hud__alt-name" id="hud-alt-name">ВЗРЫВНОЙ ЗАРЯД</span>
+            <i class="hud__alt-cd" id="hud-alt-cd"></i>
+          </div>
+          <div class="weapon-chips" id="hud-weapon-chips"></div>
+        </div>
+
+        <div class="hud__combo" id="hud-combo">
+          <div class="hud__combo-main"><span>СЕРИЯ</span><b id="hud-combo-count">×2</b></div>
+          <div class="hud__combo-score">СЧЁТ <b id="hud-score">0</b></div>
+          <div class="hud__combo-track"><i id="hud-combo-timer"></i></div>
+        </div>
+
+        <div class="hud__boss" id="hud-boss">
+          <div class="hud__boss-head"><span class="hud__boss-kicker">ВЛАДЫКА АРЕНЫ</span><span class="hud__boss-name" id="boss-name">ТИРАН РАЗРУШЕНИЯ</span></div>
+          <div class="hud__boss-track"><i id="boss-fill"></i></div>
+        </div>
+
+        <div class="hud__crosshair" id="hud-crosshair">
+          <span class="crosshair-line crosshair-line--t"></span>
+          <span class="crosshair-line crosshair-line--b"></span>
+          <span class="crosshair-line crosshair-line--l"></span>
+          <span class="crosshair-line crosshair-line--r"></span>
+          <span class="crosshair-dot"></span>
+          <span class="hitmarker" id="hud-hitmarker"><i></i><i></i><i></i><i></i></span>
+        </div>
+
+        <div class="hud__damage" id="hud-damage"></div>
+        <div class="hud__low-health" id="hud-low-health"></div>
+        <div class="damage-dirs" id="damage-dirs"></div>
+
+        <div class="hud__feed" id="hud-feed"></div>
+        <div class="hud__toasts" id="hud-toasts"></div>
+        <div class="subtitle" id="hud-subtitle"><span class="subtitle__speaker" id="hud-subtitle-speaker"></span><span class="subtitle__text" id="hud-subtitle-text"></span></div>
+        <div class="pointer-hint" id="hud-pointer-hint">Кликните по полю, чтобы захватить мышь</div>
+
+        <div class="briefing" id="hud-briefing">
+          <div class="briefing__kicker" id="briefing-kicker"></div>
+          <div class="briefing__title" id="briefing-title"></div>
+          <div class="briefing__sub" id="briefing-sub"></div>
+          <div class="briefing__rule"></div>
+          <div class="briefing__arena" id="briefing-arena"></div>
+          <div class="briefing__quest" id="briefing-quest"></div>
+        </div>
+
+        <div class="weapon-wheel" id="weapon-wheel">
+          <div class="weapon-wheel__halo"></div>
+          <div class="weapon-wheel__header" id="wheel-header">АРСЕНАЛ</div>
+          <div class="weapon-wheel__ring" id="wheel-ring"></div>
+          <div class="weapon-wheel__center">
+            <div class="weapon-wheel__name" id="wheel-center-name">ДРОБОВИК</div>
+            <div class="weapon-wheel__alt" id="wheel-center-alt">ALT-FIRE</div>
+            <div class="weapon-wheel__desc" id="wheel-center-desc"></div>
+            <div class="weapon-wheel__hint" id="wheel-hint">Ведите мышь или стик к стволу · отпустите для выбора</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="overlays" id="overlays">
+        <section class="overlay overlay--menu" id="screen-menu">
+          <div class="menu-panel">
+            <div class="logo">
+              <span class="logo__kicker">DOOM ETERNAL–INSPIRED ARENA FPS</span>
+              <h1 class="logo__title">ETERNAL<br /><span>FRONTIER</span></h1>
+              <div class="logo__rule"></div>
+              <p class="logo__tagline">Ад прорвался на Землю. Один Палач. Пять стволов. Ноль пощады.</p>
+            </div>
+            <nav class="menu-nav">
+              <button type="button" class="btn btn--primary" id="menu-continue">ПРОДОЛЖИТЬ ВТОРЖЕНИЕ</button>
+              <button type="button" class="btn btn--hero" id="menu-new">НОВОЕ ВТОРЖЕНИЕ</button>
+              <div class="menu-nav__row">
+                <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
+                <button type="button" class="btn" data-panel="codex">КОДЕКС</button>
+                <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
+                <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
+              </div>
+            </nav>
+            <div class="menu-meta">
+              <span>BABYLON.JS · WEBGL</span>
+              <span>ПРОЦЕДУРНАЯ ГРАФИКА И ЗВУК</span>
+              <span id="menu-progress">ПРОГРЕСС 0 / 6 АРЕН</span>
+            </div>
+          </div>
+          <div class="menu-scan" aria-hidden="true"></div>
+        </section>
+
+        <section class="overlay overlay--pause" id="screen-pause">
+          <div class="modal">
+            <span class="kicker">ОПЕРАЦИЯ ПРИОСТАНОВЛЕНА</span>
+            <h2 class="modal__title">ПАУЗА</h2>
+            <p class="modal__sub" id="pause-sub"></p>
+            <div class="modal__stats" id="pause-stats"></div>
+            <div class="modal__actions">
+              <button type="button" class="btn btn--primary" id="pause-resume">ПРОДОЛЖИТЬ</button>
+              <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
+              <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
+              <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
+              <button type="button" class="btn" id="pause-restart">НАЧАТЬ АРЕНУ ЗАНОВО</button>
+              <button type="button" class="btn btn--ghost" id="pause-menu">В ГЛАВНОЕ МЕНЮ</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="overlay overlay--death" id="screen-death">
+          <div class="modal modal--death">
+            <span class="kicker kicker--red">ПАЛАЧ ПОВЕРЖЕН</span>
+            <h2 class="modal__title modal__title--death">ВЫ ПОГИБЛИ</h2>
+            <p class="modal__sub">Смерть — ещё не конец для того, кто носит Преторский костюм.</p>
+            <div class="modal__stats" id="death-stats"></div>
+            <div class="modal__actions">
+              <button type="button" class="btn btn--primary" id="death-retry">ВОЗРОДИТЬСЯ</button>
+              <button type="button" class="btn btn--ghost" id="death-menu">В ГЛАВНОЕ МЕНЮ</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="overlay overlay--cleared" id="screen-cleared">
+          <div class="modal modal--wide">
+            <span class="kicker kicker--gold">ОБЛАСТЬ ЗАЧИЩЕНА</span>
+            <h2 class="modal__title">АРЕНА ОЧИЩЕНА</h2>
+            <p class="modal__sub" id="cleared-sub"></p>
+            <div class="result-grid" id="cleared-stats"></div>
+            <div class="reward-row" id="cleared-rewards"></div>
+            <div class="modal__actions modal__actions--row">
+              <button type="button" class="btn" id="cleared-arsenal">УЛУЧШЕНИЯ</button>
+              <button type="button" class="btn btn--primary" id="cleared-continue">ПРОДОЛЖИТЬ</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="overlay overlay--victory" id="screen-victory">
+          <div class="modal modal--wide">
+            <span class="kicker kicker--gold">ТРОН РАЗРУШЕНИЯ ПАЛ</span>
+            <h2 class="modal__title modal__title--victory">ВТОРЖЕНИЕ ЗАВЕРШЕНО</h2>
+            <p class="modal__sub">Тиран Разрушения мёртв. Врата Преисподней захлебнулись. Земля получила ещё один рассвет.</p>
+            <div class="result-grid" id="victory-stats"></div>
+            <div class="modal__actions modal__actions--row">
+              <button type="button" class="btn btn--primary" id="victory-new">НОВОЕ ВТОРЖЕНИЕ</button>
+              <button type="button" class="btn" id="victory-menu">В ГЛАВНОЕ МЕНЮ</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="panel-layer" id="panel-layer" aria-hidden="true"><div class="panel-shell" id="panel-shell"></div></div>
+      <div id="touch-host"></div>
+    `;
+  }
+
+  private el<T extends HTMLElement = HTMLElement>(id: string): T {
+    const node = this.root.querySelector<T>(`#${id}`);
+    if (!node) throw new Error(`UI: missing element #${id}`);
+    return node;
+  }
+
+  private setText(node: HTMLElement, text: string): void {
+    if (this.cachedText.get(node) === text) return;
+    this.cachedText.set(node, text);
+    node.textContent = text;
+  }
+
+  // -------------------------------------------------------------------------
+  // Static bindings and event bus
+  // -------------------------------------------------------------------------
+
+  private click(): void {
+    this.game.audio.unlock();
+    this.game.audio.playSfx("uiClick", { volume: 0.45 });
+  }
+
+  private hover(): void {
+    this.game.audio.playSfx("uiHover", { volume: 0.22 });
+  }
+
+  private bindButton(id: string, handler: () => void, withSound = true): void {
+    const button = this.root.querySelector<HTMLButtonElement>(`#${id}`);
+    if (!button) return;
+    button.addEventListener("click", () => {
+      if (withSound) this.click();
+      handler();
+    });
+    button.addEventListener("pointerenter", () => this.hover());
+  }
+
+  private bindStaticEvents(): void {
+    this.root.querySelectorAll<HTMLElement>("[data-panel]").forEach((button) => {
+      button.addEventListener("click", () => {
+        this.click();
+        const panel = button.dataset.panel as PanelName;
+        this.openPanel(panel);
+      });
+      button.addEventListener("pointerenter", () => this.hover());
+    });
+
+    this.bindButton("menu-new", () => {
+      if (this.game.save.value.hasProgress && !this.game.save.value.completed) {
+        this.openConfirmNew();
+      } else {
+        this.game.startNew();
+      }
+    });
+    this.bindButton("menu-continue", () => this.game.continueGame());
+
+    this.bindButton("pause-resume", () => this.game.resume());
+    this.bindButton("pause-restart", () => this.game.restartArena());
+    this.bindButton("pause-menu", () => this.game.goToMenu());
+
+    this.bindButton("death-retry", () => this.game.retryArena());
+    this.bindButton("death-menu", () => this.game.goToMenu());
+
+    this.bindButton("cleared-arsenal", () => this.openPanel("arsenal"));
+    this.bindButton("cleared-continue", () => this.game.proceedAfterClear());
+
+    this.bindButton("victory-new", () => this.game.startNew());
+    this.bindButton("victory-menu", () => this.game.goToMenu());
+
+    // Release hover highlight when the overlay closes mid-interaction.
+    this.overlays.forEach((overlay) => overlay.addEventListener("pointerleave", () => undefined));
+  }
+
+  private subscribeEvents(): void {
+    const bus = this.game.bus;
+    bus.on("toast", ({ text, tone }) => this.pushToast(text, tone ?? "info"));
+    bus.on("feed", ({ text, tone, points }) => this.pushFeed(text, tone ?? "info", points));
+    bus.on("subtitle", ({ speaker, text, duration }) => this.pushSubtitle(speaker, text, duration ?? 5.2));
+    bus.on("hitmarker", ({ weak, kill }) => this.flashHitmarker(weak, kill));
+    bus.on("damageTaken", ({ angle, amount }) => this.onDamageTaken(angle, amount));
+    bus.on("bossChanged", (info) => this.setBoss(info));
+    bus.on("objectiveChanged", ({ title, detail }) => this.setObjective(title, detail));
+    bus.on("weaponChanged", () => {
+      this.lastWeaponHud = "";
+    });
+    this.game.settings.subscribe(() => {
+      this.applyVisualSettings();
+      this.syncSettingsPanel();
+    });
+    this.game.save.subscribe(() => {
+      this.refreshMainMenu();
+      if (this.panel === "arsenal") this.renderPanel();
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Overlays: menu / pause / death / complete / victory
+  // -------------------------------------------------------------------------
+
+  private setOverlay(name: OverlayName): void {
+    this.lastOverlay = name;
+    this.screenMenu.classList.toggle("overlay--show", name === "menu");
+    this.screenPause.classList.toggle("overlay--show", name === "paused");
+    this.screenDeath.classList.toggle("overlay--show", name === "dead");
+    this.screenCleared.classList.toggle("overlay--show", name === "cleared");
+    this.screenVictory.classList.toggle("overlay--show", name === "victory");
+    this.syncTouchVisibility();
+  }
+
+  private closePanel(): void {
+    this.panel = null;
+    this.panelLayer.classList.remove("panel-layer--show");
+    this.panelLayer.setAttribute("aria-hidden", "true");
+    this.panelShell.innerHTML = "";
+    this.syncTouchVisibility();
+  }
+
+  private blurActive(): void {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+
+  private focusSoon(id: string): void {
+    window.setTimeout(() => {
+      const target = this.root.querySelector<HTMLElement>(`#${id}`);
+      if (target && !this.panel && this.lastOverlay !== "none") target.focus({ preventScroll: true });
+    }, 40);
+  }
+
+  /** Closes an open sub-panel (settings/arsenal/codex/controls) if present. */
+  closeActivePanel(): void {
+    if (this.panel) this.closePanel();
+  }
+
+  /** Hides pause/overlay chrome and restores the in-game HUD after resume. */
+  hideOverlaysForResume(): void {
+    this.closePanel();
+    this.setOverlay("none");
+    this.setHudVisible(true);
+    this.blurActive();
+    this.syncTouchVisibility();
+  }
+
+  showMainMenu(): void {
+    this.closePanel();
+    this.setHudVisible(false);
+    this.resetTransient();
+    this.setBoss(null);
+    this.setOverlay("menu");
+    this.refreshMainMenu();
+    this.focusSoon("menu-new");
+    this.wheelVisible = true;
+    this.setWeaponWheel(false, [], "shotgun", "shotgun");
+  }
+
+  refreshMainMenu(): void {
+    const save = this.game.save.value;
+    const total = CONTENT.arenaOrder.length;
+    const completedCount = save.completed ? total : Math.min(total, save.arenaIndex);
+    this.menuContinue.disabled = !save.hasProgress || save.completed;
+    const label = save.completed
+      ? "ВТОРЖЕНИЕ ЗАВЕРШЕНО"
+      : save.hasProgress
+        ? `ПРОДОЛЖИТЬ · АРЕНА ${Math.min(total, save.arenaIndex + 1)} / ${total}`
+        : "ПРОДОЛЖИТЬ НЕДОСТУПНО";
+    if (this.menuContinue.textContent !== label) this.menuContinue.textContent = label;
+    this.menuProgress.textContent = `ПРОГРЕСС ${completedCount} / ${total} АРЕН`;
+  }
+
+  /** Called by Game when a playable arena starts. */
+  beginArena(mission: MissionDef, arena: ArenaDef, quest: QuestDef): void {
+    this.currentMission = mission;
+    this.currentArena = arena;
+    this.currentQuest = quest;
+    this.closePanel();
+    this.resetTransient();
+    this.setBoss(null);
+    this.setHudVisible(true);
+    this.setOverlay("none");
+    const missionIndex = CONTENT.missions.list().findIndex((entry) => entry.id === mission.id) + 1;
+    this.hudMission.textContent = `МИССИЯ ${missionIndex} · ${mission.title}`;
+    this.hudArena.textContent = `АРЕНА · ${arena.name}`;
+    this.setObjective(quest.title, quest.description);
+    this.resetHudCache();
+    this.showBriefing(mission, missionIndex, arena, quest);
+    this.blurActive();
+    this.syncTouchVisibility();
+  }
+
+  private showBriefing(mission: MissionDef, missionIndex: number, arena: ArenaDef, quest: QuestDef): void {
+    const kicker = this.root.querySelector<HTMLElement>("#briefing-kicker");
+    const title = this.root.querySelector<HTMLElement>("#briefing-title");
+    const sub = this.root.querySelector<HTMLElement>("#briefing-sub");
+    const arenaEl = this.root.querySelector<HTMLElement>("#briefing-arena");
+    const questEl = this.root.querySelector<HTMLElement>("#briefing-quest");
+    if (kicker) kicker.textContent = `МИССИЯ ${missionIndex} · ${mission.year}`;
+    if (title) title.textContent = mission.title;
+    if (sub) sub.textContent = mission.subtitle;
+    if (arenaEl) arenaEl.textContent = `АРЕНА: ${arena.name}`;
+    if (questEl) questEl.textContent = quest.title;
+    this.briefingTimer = 4.6;
+    this.hudBriefing.classList.add("briefing--show");
+  }
+
+  showPause(): void {
+    this.closePanel();
+    this.fillPauseInfo();
+    this.setOverlay("paused");
+    this.focusSoon("pause-resume");
+    this.syncTouchVisibility();
+  }
+
+  private fillPauseInfo(): void {
+    const enc = this.game.encounter;
+    const mission = this.currentMission;
+    const arena = this.currentArena;
+    const sub = this.root.querySelector<HTMLElement>("#pause-sub");
+    if (sub) {
+      sub.textContent = mission && arena ? `${mission.title} · ${arena.name}` : "";
+    }
+    const stats = this.root.querySelector<HTMLElement>("#pause-stats");
+    if (stats) {
+      stats.innerHTML = this.statCards([
+        ["УБИТО", `${enc.kills}`],
+        ["ВРЕМЯ", formatTime(enc.elapsed)],
+        ["СЕРИЯ", `×${enc.bestCombo}`],
+        ["СЧЁТ", `${enc.score}`],
+      ]);
+    }
+  }
+
+  showDeath(): void {
+    this.closePanel();
+    const enc = this.game.encounter;
+    const stats = this.root.querySelector<HTMLElement>("#death-stats");
+    if (stats) {
+      stats.innerHTML = this.statCards([
+        ["УБИТО", `${enc.kills}`],
+        ["GLORY KILL", `${enc.gloryKills}`],
+        ["БЕНЗОПИЛА", `${enc.chainsawKills}`],
+        ["ВРЕМЯ", formatTime(enc.elapsed)],
+      ]);
+    }
+    this.setHudVisible(false);
+    this.resetTransient();
+    this.setOverlay("dead");
+    this.focusSoon("death-retry");
+  }
+
+  showArenaComplete(): void {
+    const enc = this.game.encounter;
+    const result = enc.completion;
+    if (!result) return;
+    this.closePanel();
+    this.setBoss(null);
+    const mission = this.currentMission;
+    const arena = this.currentArena;
+    const save = this.game.save.value;
+    const nextArena = CONTENT.arenaOrder[save.arenaIndex] ?? null;
+    const sub = this.root.querySelector<HTMLElement>("#cleared-sub");
+    if (sub) {
+      const nextText = result.unlockWeapon
+        ? `Открыто оружие: ${CONTENT.weapons.get(result.unlockWeapon).name}. `
+        : "";
+      const nextArenaText = nextArena ? `Далее: ${nextArena.name}.` : "Кампания пройдена — Тиран Разрушения мёртв.";
+      sub.textContent = `${mission?.title ?? ""} · ${arena?.name ?? ""}. ${nextText}${nextArenaText}`;
+    }
+    const stats = this.root.querySelector<HTMLElement>("#cleared-stats");
+    if (stats) {
+      stats.innerHTML = this.statCards([
+        ["УБИТО", `${result.kills}`],
+        ["GLORY KILL", `${result.gloryKills}`],
+        ["БЕНЗОПИЛА", `${result.chainsawKills}`],
+        ["ВРЕМЯ", formatTime(result.elapsed)],
+        ["ЛУЧШАЯ СЕРИЯ", `×${result.bestCombo}`],
+        ["СЧЁТ", `${result.score}`],
+      ]);
+    }
+    const rewards = this.root.querySelector<HTMLElement>("#cleared-rewards");
+    if (rewards) {
+      const parts = [
+        `<span class="reward reward--token"><b>+${result.tokens}</b> ОЧКОВ АРСЕНАЛА</span>`,
+      ];
+      if (result.unlockWeapon) {
+        const wdef = CONTENT.weapons.get(result.unlockWeapon);
+        parts.push(`<span class="reward reward--weapon">РАЗБЛОКИРОВАНО: <b>${esc(wdef.name)}</b></span>`);
+      }
+      if (!nextArena) {
+        parts.push(`<span class="reward reward--final">ПОСЛЕДНЯЯ АРЕНА ОЧИЩЕНА</span>`);
+      }
+      rewards.innerHTML = parts.join("");
+    }
+    const cont = this.root.querySelector<HTMLButtonElement>("#cleared-continue");
+    if (cont) cont.textContent = nextArena ? "ПРОДОЛЖИТЬ" : "К ФИНАЛУ";
+    this.setOverlay("cleared");
+    this.focusSoon("cleared-continue");
+    this.syncTouchVisibility();
+  }
+
+  showVictory(): void {
+    this.closePanel();
+    this.setBoss(null);
+    const save = this.game.save.value;
+    const stats = this.root.querySelector<HTMLElement>("#victory-stats");
+    if (stats) {
+      stats.innerHTML = this.statCards([
+        ["ВСЕГО УБИТО", `${save.totalKills}`],
+        ["GLORY KILL", `${save.totalGloryKills}`],
+        ["БЕНЗОПИЛА", `${save.totalChainsawKills}`],
+        ["ГИБЕЛИ", `${save.totalDeaths}`],
+        ["ВРЕМЯ В БОЮ", formatTime(save.totalTimeSec)],
+        ["АРЕН ОЧИЩЕНО", `${CONTENT.arenaOrder.length} / ${CONTENT.arenaOrder.length}`],
+      ]);
+    }
+    this.setHudVisible(false);
+    this.resetTransient();
+    this.setOverlay("victory");
+    this.focusSoon("victory-new");
+  }
+
+  private statCards(entries: [string, string][]): string {
+    return entries
+      .map(([label, value]) => `<div class="stat-card"><span>${esc(label)}</span><b>${esc(value)}</b></div>`)
+      .join("");
+  }
+
+  /** Closes panels or resumes from the pause overlay. Returns true when Escape was consumed. */
+  handleEscape(): boolean {
+    if (this.panel) {
+      this.closePanel();
+      this.game.audio.playSfx("uiClick", { volume: 0.4 });
+      return true;
+    }
+    if (this.lastOverlay === "paused") {
+      this.game.resume();
+      return true;
+    }
+    return false;
+  }
+
+  private setHudVisible(visible: boolean): void {
+    this.hudVisible = visible;
+    this.hud.classList.toggle("hud--visible", visible);
+    if (!visible) {
+      this.touch.setVisible(false);
+      this.wheelVisible = false;
+      this.wheelRoot.classList.remove("weapon-wheel--show");
+    }
+  }
+
+  private resetTransient(): void {
+    this.hudFeed.innerHTML = "";
+    this.hudToasts.innerHTML = "";
+    this.damageDirs.innerHTML = "";
+    this.hudBriefing.classList.remove("briefing--show");
+    this.briefingTimer = 0;
+    this.subtitleQueue = [];
+    this.subtitleCurrent = null;
+    this.hudSubtitle.classList.remove("subtitle--show");
+    this.hudPrompt.classList.remove("prompt--show");
+    this.lastPrompt = "";
+    this.hudCombo.classList.remove("hud__combo--show");
+    this.lastComboKey = "";
+    this.hudDamage.classList.remove("is-active");
+    this.hudHitmarker.className = "hitmarker";
+    this.hudPointerHint.classList.remove("pointer-hint--show");
+    this.hudFps.textContent = "";
+    this.lastFpsText = "";
+    this.lastTokens = "";
+    this.lastBossKey = "";
+    this.lastWeaponHud = "";
+    this.lastDashKey = "";
+    this.lastSawKey = "";
+    this.lastFlameKey = "";
+  }
+
+  private resetHudCache(): void {
+    this.cachedText.delete(this.hudHealth);
+    this.cachedText.delete(this.hudArmor);
+    this.cachedText.delete(this.hudTokens);
+    this.lastWeaponHud = "";
+    this.lastPrompt = "";
+    this.lastComboKey = "";
+  }
+
+  // -------------------------------------------------------------------------
+  // Panels
+  // -------------------------------------------------------------------------
+
+  private openPanel(name: PanelName): void {
+    if (name === "confirm") return;
+    this.panel = name;
+    this.panelLayer.classList.add("panel-layer--show");
+    this.panelLayer.setAttribute("aria-hidden", "false");
+    this.renderPanel();
+    this.syncTouchVisibility();
+    this.panelLayer.scrollTop = 0;
+  }
+
+  private renderPanel(): void {
+    if (!this.panel) return;
+    switch (this.panel) {
+      case "settings":
+        this.renderSettingsPanel();
+        break;
+      case "arsenal":
+        this.renderArsenalPanel();
+        break;
+      case "codex":
+        this.renderCodexPanel();
+        break;
+      case "controls":
+        this.renderControlsPanel();
+        break;
+      case "confirm":
+        this.renderConfirmPanel();
+        break;
+    }
+  }
+
+  private panelHeader(kicker: string, title: string): string {
+    return `
+      <div class="panel__top">
+        <div><span class="kicker">${esc(kicker)}</span><h2 class="panel__title">${esc(title)}</h2></div>
+        <button type="button" class="btn btn--small" id="panel-back">НАЗАД <kbd>ESC</kbd></button>
+      </div>`;
+  }
+
+  private renderConfirmPanel(): void {
+    this.panelShell.innerHTML = `
+      <div class="panel panel--confirm">
+        ${this.panelHeader("ПОДТВЕРЖДЕНИЕ", "НОВОЕ ВТОРЖЕНИЕ?")}
+        <p class="panel__lead">Начать кампанию заново? Текущий прогресс, открытые стволы, улучшения и очки арсенала будут сброшены. Настройки сохранятся.</p>
+        <div class="modal__actions modal__actions--row">
+          <button type="button" class="btn btn--primary" id="confirm-yes">НАЧАТЬ ЗАНОВО</button>
+          <button type="button" class="btn" id="confirm-no">ОТМЕНА</button>
+        </div>
+      </div>`;
+  }
+
+  private openConfirmNew(): void {
+    this.panel = "confirm";
+    this.panelLayer.classList.add("panel-layer--show");
+    this.panelLayer.setAttribute("aria-hidden", "false");
+    this.renderConfirmPanel();
+    this.syncTouchVisibility();
+  }
+
+  private bindPanelDelegates(): void {
+    this.panelShell.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-ptab],[data-codex-tab],[data-codex-id],[data-upgrade],#panel-back,#settings-reset,#confirm-yes,#confirm-no") : null;
+      if (!target) return;
+      if (target.id === "panel-back") {
+        this.click();
+        this.closePanel();
+        return;
+      }
+      if (target.id === "confirm-yes") {
+        this.click();
+        this.closePanel();
+        this.game.startNew();
+        return;
+      }
+      if (target.id === "confirm-no") {
+        this.click();
+        this.closePanel();
+        return;
+      }
+      if (target.id === "settings-reset") {
+        this.click();
+        this.game.settings.reset();
+        this.syncSettingsPanel();
+        return;
+      }
+      if (target.dataset.ptab) {
+        this.click();
+        this.settingsTab = target.dataset.ptab as SettingsTab;
+        this.renderSettingsPanel();
+        return;
+      }
+      if (target.dataset.codexTab) {
+        this.click();
+        const tab = target.dataset.codexTab as CodexTab;
+        this.codexTab = tab;
+        if (tab === "enemies" && !CONTENT.enemies.has(this.codexSelected.enemies)) this.codexSelected.enemies = "imp";
+        if (tab === "weapons" && !CONTENT.weapons.has(this.codexSelected.weapons)) this.codexSelected.weapons = "shotgun";
+        this.renderCodexPanel();
+        return;
+      }
+      if (target.dataset.codexId) {
+        this.click();
+        this.codexSelected[this.codexTab] = target.dataset.codexId;
+        this.renderCodexPanel();
+        return;
+      }
+      if (target.dataset.upgrade) {
+        const id = target.dataset.upgrade as UpgradeId;
+        const button = target as HTMLButtonElement;
+        if (button.disabled) return;
+        this.game.buyUpgrade(id);
+        if (this.panel === "arsenal") this.renderArsenalPanel();
+        return;
+      }
+    });
+
+    const handleSetting = (event: Event, live: boolean): void => {
+      const input = event.target;
+      if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement)) return;
+      const key = input.dataset.setting as keyof GameSettings | undefined;
+      if (!key) return;
+      if (live && input instanceof HTMLInputElement && input.type !== "range" && input.type !== "color") return;
+      this.applySettingInput(key, input);
+    };
+    this.panelShell.addEventListener("input", (event) => handleSetting(event, true));
+    this.panelShell.addEventListener("change", (event) => handleSetting(event, false));
+  }
+
+  private applySettingInput(key: keyof GameSettings, input: HTMLInputElement | HTMLSelectElement): void {
+    const settings = this.game.settings;
+    const raw = input.value;
+    const num = Number(raw);
+    switch (key) {
+      case "sensitivity":
+        settings.set("sensitivity", num);
+        break;
+      case "fov":
+        settings.set("fov", num);
+        break;
+      case "masterVolume":
+        settings.set("masterVolume", num);
+        break;
+      case "musicVolume":
+        settings.set("musicVolume", num);
+        break;
+      case "sfxVolume":
+        settings.set("sfxVolume", num);
+        break;
+      case "renderScale":
+        settings.set("renderScale", num);
+        break;
+      case "crosshairSize":
+        settings.set("crosshairSize", num);
+        break;
+      case "invertY":
+        if (input instanceof HTMLInputElement) settings.set("invertY", input.checked);
+        break;
+      case "screenShake":
+        if (input instanceof HTMLInputElement) settings.set("screenShake", input.checked);
+        break;
+      case "showFps":
+        if (input instanceof HTMLInputElement) settings.set("showFps", input.checked);
+        break;
+      case "vibration":
+        if (input instanceof HTMLInputElement) settings.set("vibration", input.checked);
+        break;
+      case "bloom":
+        if (input instanceof HTMLInputElement) settings.set("bloom", input.checked);
+        break;
+      case "quality":
+        if (raw === "low" || raw === "medium" || raw === "high") settings.set("quality", raw);
+        break;
+      case "touchMode":
+        if (raw === "auto" || raw === "on" || raw === "off") settings.set("touchMode", raw);
+        break;
+      case "crosshairColor":
+        if (/^#[0-9a-fA-F]{6}$/.test(raw)) settings.set("crosshairColor", raw);
+        break;
+    }
+    this.updateSettingOutput(key);
+  }
+
+  private updateSettingOutput(key: keyof GameSettings): void {
+    const output = this.panelShell.querySelector<HTMLOutputElement>(`output[data-output="${key}"]`);
+    if (!output) return;
+    const value = this.game.settings.value[key];
+    if (typeof value === "number") output.textContent = formatSetting(key, value);
+  }
+
+  private syncSettingsPanel(): void {
+    if (this.panel !== "settings") return;
+    const values = this.game.settings.value;
+    this.panelShell.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-setting]").forEach((input) => {
+      const key = input.dataset.setting as keyof GameSettings | undefined;
+      if (!key) return;
+      const value = values[key];
+      if (input instanceof HTMLInputElement) {
+        if (input.type === "checkbox") input.checked = Boolean(value);
+        else input.value = String(value);
+      } else {
+        input.value = String(value);
+      }
+      this.updateSettingOutput(key);
+    });
+  }
+
+  private renderSettingsPanel(): void {
+    const s = this.game.settings.value;
+    const tab = this.settingsTab;
+    let body = "";
+    if (tab === "game") {
+      body = `
+        ${rangeRow("fov", "Угол обзора", 70, 120, 1, s.fov, "Горизонтальный FOV; вертикальный пересчитывается под экран.")}
+        ${rangeRow("crosshairSize", "Размер прицела", 0.5, 2.5, 0.05, s.crosshairSize)}
+        <label class="setting-row setting-row--color">
+          <span class="setting-row__text"><span>Цвет прицела</span><small>Контрастный маркер в центре экрана.</small></span>
+          <input type="color" data-setting="crosshairColor" value="${s.crosshairColor}" />
+          <output>${s.crosshairColor.toUpperCase()}</output>
+        </label>
+        ${toggleRow("screenShake", "Тряска камеры", "Отдача, взрывы и тяжёлые приземления.", s.screenShake)}
+        ${toggleRow("showFps", "Счётчик FPS", "Показывать частоту кадров в HUD.", s.showFps)}
+      `;
+    } else if (tab === "video") {
+      body = `
+        ${selectRow("quality", "Качество графики", "Тени, частицы и постобработка. Тени применяются при следующей загрузке арены.", s.quality, [
+          { value: "low", label: "Низкое — максимум FPS" },
+          { value: "medium", label: "Среднее — баланс" },
+          { value: "high", label: "Высокое — полная картинка" },
+        ])}
+        ${rangeRow("renderScale", "Масштаб рендера", 0.55, 1, 0.05, s.renderScale, "Внутреннее разрешение кадра. 100% — нативное.")}
+        ${toggleRow("bloom", "Bloom / свечение", "HDR-ореол плазмы, лавы и выстрелов.", s.bloom)}
+        <p class="panel__note">Изменения применяются сразу. Полное качество теней и плотность частиц обновляются при переходе на следующую арену.</p>
+      `;
+    } else if (tab === "audio") {
+      body = `
+        ${rangeRow("masterVolume", "Общая громкость", 0, 1, 0.01, s.masterVolume)}
+        ${rangeRow("musicVolume", "Музыка", 0, 1, 0.01, s.musicVolume, "Адаптивный индустриальный саундтрек, нарастающий в бою.")}
+        ${rangeRow("sfxVolume", "Эффекты и окружение", 0, 1, 0.01, s.sfxVolume, "Оружие, демоны, эмбиент и интерфейс.")}
+      `;
+    } else if (tab === "controls") {
+      body = `
+        ${rangeRow("sensitivity", "Чувствительность обзора", 0.2, 3, 0.05, s.sensitivity, "Мышь, правый стик геймпада и свайпы на тачскрине.")}
+        ${toggleRow("invertY", "Инвертировать вертикаль", "Движение мыши/стика вниз поднимает камеру.", s.invertY)}
+        ${toggleRow("vibration", "Вибрация геймпада", "Отдача оружия, взрывы, рывок и урон.", s.vibration)}
+        <p class="panel__note">Полная раскладка — во вкладке «Управление» главного меню или паузы.</p>
+      `;
+    } else {
+      body = `
+        ${selectRow("touchMode", "Сенсорное управление", "Авто — показывать на телефонах и планшетах; Вкл — принудительно; Выкл — скрыть.", s.touchMode, [
+          { value: "auto", label: "Авто (по устройству)" },
+          { value: "on", label: "Всегда включено" },
+          { value: "off", label: "Выключено" },
+        ])}
+        <div class="touch-preview">
+          <div class="touch-preview__item"><b>Левый стик</b><span>Движение</span></div>
+          <div class="touch-preview__item"><b>Свайп справа</b><span>Обзор</span></div>
+          <div class="touch-preview__item"><b>ОГОНЬ / ALT</b><span>Основной и альтернативный огонь</span></div>
+          <div class="touch-preview__item"><b>ПРЫЖОК / РЫВОК</b><span>Двойной прыжок и заряды рывка</span></div>
+          <div class="touch-preview__item"><b>GLORY / ПИЛА / ОГНЁМ</b><span>Добивание, бензопила, огнемёт</span></div>
+          <div class="touch-preview__item"><b>КОЛЕСО / СМЕНА / II</b><span>Колесо оружия (удерживать и вести палец), следующее оружие, пауза</span></div>
+        </div>
+      `;
+    }
+    this.panelShell.innerHTML = `
+      <div class="panel panel--settings">
+        ${this.panelHeader("КОНФИГУРАЦИЯ", PANEL_TITLES.settings)}
+        <div class="tabs" role="tablist">
+          ${SETTINGS_TABS.map((t) => `<button type="button" role="tab" class="tab ${t.id === tab ? "tab--active" : ""}" data-ptab="${t.id}">${t.label}</button>`).join("")}
+        </div>
+        <div class="panel__body settings-list">${body}</div>
+        <div class="panel__footer">
+          <button type="button" class="btn btn--small btn--ghost" id="settings-reset">СБРОСИТЬ НАСТРОЙКИ</button>
+          <span class="panel__hint">Настройки сохраняются автоматически.</span>
+        </div>
+      </div>`;
+  }
+
+  private renderArsenalPanel(): void {
+    const save = this.game.save.value;
+    const tokens = save.tokens;
+    const upgradesHtml = CONTENT.upgrades
+      .list()
+      .map((def) => {
+        const level = upgradeLevel(save.upgrades, def.id);
+        const maxed = level >= def.maxLevel;
+        const cost = nextUpgradeCost(def, level);
+        const pips = Array.from({ length: def.maxLevel }, (_, i) => `<i class="${i < level ? "is-filled" : ""}"></i>`).join("");
+        const disabled = maxed || cost === null || tokens < cost;
+        const label = maxed ? "МАКСИМУМ" : `УЛУЧШИТЬ · ${cost}`;
+        return `
+          <div class="upgrade-card ${maxed ? "upgrade-card--maxed" : ""}">
+            <div class="upgrade-card__icon" aria-hidden="true">${def.icon}</div>
+            <div class="upgrade-card__body">
+              <div class="upgrade-card__head"><h3>${esc(def.name)}</h3><div class="level-pips">${pips}</div></div>
+              <p class="upgrade-card__desc">${esc(def.description)}</p>
+              <div class="upgrade-card__foot">
+                <span class="upgrade-card__stat">${esc(def.format(level))}${maxed ? "" : ` → <b>${esc(def.format(level + 1))}</b>`}</span>
+                <button type="button" class="btn btn--small btn--primary" data-upgrade="${def.id}" ${disabled ? "disabled" : ""}>${label}</button>
+              </div>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    const weaponsHtml = CONTENT.weapons
+      .list()
+      .sort((a, b) => a.slot - b.slot)
+      .map((def) => {
+        const unlocked = save.unlockedWeapons.includes(def.id);
+        const ammo = CONTENT.ammo[def.ammoType];
+        return `
+          <div class="arsenal-weapon ${unlocked ? "" : "arsenal-weapon--locked"}">
+            <span class="arsenal-weapon__slot">${def.slot}</span>
+            <div class="arsenal-weapon__body">
+              <div class="arsenal-weapon__head"><h3>${esc(def.name)}</h3><span class="arsenal-weapon__ammo">${esc(ammo.short)}</span></div>
+              <p>${esc(def.description)}</p>
+              <div class="arsenal-weapon__alt"><b>ALT · ${esc(def.alt.name)}</b> ${esc(def.alt.description)}</div>
+            </div>
+            ${unlocked ? "" : `<span class="arsenal-weapon__lock">ЗАКРЫТО ДО ОЧИЩЕНИЯ АРЕНЫ</span>`}
+          </div>`;
+      })
+      .join("");
+
+    this.panelShell.innerHTML = `
+      <div class="panel panel--arsenal">
+        ${this.panelHeader("ПРЕТОРСКИЙ КОСТЮМ И ОРУЖИЕ", PANEL_TITLES.arsenal)}
+        <div class="arsenal-head">
+          <div class="arsenal-tokens"><span>ОЧКИ АРСЕНАЛА</span><b>${tokens}</b></div>
+          <p>Очки выдаются за очистку арен. Улучшения действуют сразу; потраченные очки сохраняются в кампании.</p>
+        </div>
+        <div class="panel__body">
+          <h3 class="panel__section-title">УЛУЧШЕНИЯ</h3>
+          <div class="upgrade-grid">${upgradesHtml}</div>
+          <h3 class="panel__section-title">АРСЕНАЛ</h3>
+          <div class="arsenal-weapons">${weaponsHtml}</div>
+        </div>
+      </div>`;
+  }
+
+  private renderCodexPanel(): void {
+    const tab = this.codexTab;
+    const tabs = CODEX_TABS.map(
+      (t) => `<button type="button" class="tab ${t.id === tab ? "tab--active" : ""}" data-codex-tab="${t.id}">${t.label}</button>`,
+    ).join("");
+    let body = "";
+    if (tab === "enemies") {
+      const list = CONTENT.enemies.list();
+      if (!CONTENT.enemies.has(this.codexSelected.enemies)) this.codexSelected.enemies = list[0]?.id ?? "imp";
+      const selected = CONTENT.enemies.get(this.codexSelected.enemies);
+      const threat = Array.from({ length: 5 }, (_, i) => `<i class="${i < selected.threat ? "is-filled" : ""}"></i>`).join("");
+      const weak = selected.weakPoints.length
+        ? selected.weakPoints
+            .map((wp) => `<li><b>${esc(wp.label)}</b> — урон ×${wp.multiplier}${wp.hp ? `, прочность ${wp.hp}` : ""}${wp.breaksCannon ? ", разрушаемая часть орудия" : ""}</li>`)
+            .join("")
+        : "<li>Слабые точки не выражены.</li>";
+      const drops = selected.drops.map((d) => `${esc(CONTENT.items.get(d.item).name)} (${Math.round(d.chance * 100)}%)`).join(", ") || "—";
+      body = `
+        <div class="codex-layout">
+          <div class="codex-list">
+            ${list
+              .map(
+                (enemy) => `<button type="button" class="codex-entry ${enemy.id === selected.id ? "codex-entry--active" : ""}" data-codex-id="${enemy.id}">
+                  <span class="codex-entry__name">${esc(enemy.name)}</span><span class="codex-entry__role">${esc(enemy.role)}</span></button>`,
+              )
+              .join("")}
+          </div>
+          <article class="codex-detail">
+            <span class="kicker">${selected.boss ? "ВЛАДЫКА АРЕНЫ" : "ДЕМОН"}</span>
+            <h3>${esc(selected.name)}</h3>
+            <div class="codex-detail__sub">${esc(selected.role)} · Угроза <span class="threat">${threat}</span></div>
+            <p>${esc(selected.lore)}</p>
+            <div class="codex-callout"><b>Тактика:</b> ${esc(selected.tactic)}</div>
+            <div class="codex-facts">
+              <div><span>Здоровье</span><b>${selected.health}</b></div>
+              <div><span>Скорость</span><b>${selected.speed.toFixed(1)}</b></div>
+              <div><span>Топливо пилы</span><b>${selected.chainsawCost}</b></div>
+              <div><span>Glory Kill</span><b>${selected.gloryKillable ? "да" : "нет"}</b></div>
+            </div>
+            <h4>Слабые точки</h4><ul class="codex-list-plain">${weak}</ul>
+            <h4>Добыча</h4><p class="codex-small">${esc(drops)}</p>
+          </article>
+        </div>`;
+    } else if (tab === "weapons") {
+      const list = CONTENT.weapons.list().sort((a, b) => a.slot - b.slot);
+      if (!CONTENT.weapons.has(this.codexSelected.weapons)) this.codexSelected.weapons = "shotgun";
+      const selected = CONTENT.weapons.get(this.codexSelected.weapons);
+      const ammo = CONTENT.ammo[selected.ammoType];
+      const rate = selected.auto ? `${selected.fireRate.toFixed(1)} выстр./с` : `1 / ${(1 / selected.fireRate).toFixed(2)} с (темп ${selected.fireRate.toFixed(2)}/с)`;
+      body = `
+        <div class="codex-layout">
+          <div class="codex-list">
+            ${list
+              .map(
+                (weapon) => `<button type="button" class="codex-entry ${weapon.id === selected.id ? "codex-entry--active" : ""}" data-codex-id="${weapon.id}">
+                  <span class="codex-entry__name">${weapon.slot} · ${esc(weapon.name)}</span><span class="codex-entry__role">${esc(weapon.ammoType.toUpperCase())}</span></button>`,
+              )
+              .join("")}
+          </div>
+          <article class="codex-detail">
+            <span class="kicker">ОРУЖИЕ · СЛОТ ${selected.slot}</span>
+            <h3>${esc(selected.name)}</h3>
+            <p>${esc(selected.description)}</p>
+            <div class="codex-callout"><b>Тактика:</b> ${esc(selected.tactic)}</div>
+            <div class="codex-facts">
+              <div><span>Урон</span><b>${selected.damage}${selected.pellets > 1 ? ` × ${selected.pellets}` : ""}</b></div>
+              <div><span>Темп</span><b>${esc(rate)}</b></div>
+              <div><span>Боеприпас</span><b>${esc(ammo.name)} (${selected.ammoCost} за выстрел)</b></div>
+              <div><span>Дальность</span><b>${selected.maxRange} м</b></div>
+            </div>
+            <h4>Альтернативный режим · ${esc(selected.alt.name)}</h4>
+            <p>${esc(selected.alt.description)}</p>
+            <div class="codex-small">Перезарядка: ${selected.alt.cooldown.toFixed(1)} с · Расход: ${selected.alt.ammoCost}</div>
+          </article>
+        </div>`;
+    } else {
+      const vega = CONTENT.npcs.get("vega");
+      body = `
+        <div class="codex-world">
+          <article class="codex-detail codex-detail--wide">
+            <span class="kicker">СОЮЗНИК · NPC</span>
+            <h3>${esc(vega.name)} — ${esc(vega.role)}</h3>
+            <p>${esc(vega.lore)}</p>
+          </article>
+          <div class="codex-world-grid">
+            ${WORLD_CODEX.map(
+              (entry) => `<article class="codex-detail"><h3>${esc(entry.title)}</h3><p>${esc(entry.text)}</p></article>`,
+            ).join("")}
+          </div>
+        </div>`;
+    }
+    this.panelShell.innerHTML = `
+      <div class="panel panel--codex">
+        ${this.panelHeader("БАЗА ЗНАНИЙ", PANEL_TITLES.codex)}
+        <div class="tabs" role="tablist">${tabs}</div>
+        <div class="panel__body">${body}</div>
+      </div>`;
+  }
+
+  private renderControlsPanel(): void {
+    const rows: [string, string, string, string][] = [
+      ["Движение", "W A S D", "Левый стик", "Левый стик"],
+      ["Обзор", "Мышь", "Правый стик", "Свайп справа"],
+      ["Огонь", "ЛКМ", "RT", "ОГОНЬ"],
+      ["Alt-fire", "ПКМ", "LT", "ALT"],
+      ["Прыжок / двойной", "Space", "A", "ПРЫЖОК"],
+      ["Рывок (2 заряда)", "Shift", "RB", "РЫВОК"],
+      ["Glory Kill", "F", "X", "GLORY"],
+      ["Взаимодействие", "E", "X", "GLORY"],
+      ["Бензопила", "C", "B", "ПИЛА"],
+      ["Огнемёт", "G", "LB", "ОГНЁМ"],
+      ["Колесо оружия", "Q / Tab (удерживать)", "Y (удерживать)", "КОЛЕСО (удерживать + вести)"],
+      ["Смена оружия", "1–5 / колесо мыши", "D-pad ← →", "СМЕНА"],
+      ["Пауза", "Esc", "Start", "II"],
+    ];
+    this.panelShell.innerHTML = `
+      <div class="panel panel--controls">
+        ${this.panelHeader("РАСКЛАДКА", PANEL_TITLES.controls)}
+        <div class="panel__body">
+          <div class="controls-table-wrap">
+            <table class="controls-table">
+              <thead><tr><th>Действие</th><th>Клавиатура и мышь</th><th>Геймпад</th><th>Тачскрин</th></tr></thead>
+              <tbody>
+                ${rows.map((row) => `<tr><td>${esc(row[0])}</td><td><kbd>${esc(row[1])}</kbd></td><td><kbd>${esc(row[2])}</kbd></td><td>${esc(row[3])}</td></tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+          <div class="controls-notes">
+            <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели и поджигает. Огнемёт роняет броню, бензопила — патроны. Glory Kill лечит и даёт неуязвимость.</p></div>
+            <div><h4>Мобильность</h4><p>Рывок с двумя зарядами даёт короткую неуязвимость, двойной прыжок и мантл помогают забираться на укрытия. Колесо оружия замедляет время.</p></div>
+            <div><h4>Геймпад</h4><p>Подключите контроллер и нажмите любую кнопку. Поддерживаются вибрация и горячее подключение. Чувствительность и инверсия оси Y — в настройках.</p></div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Transient HUD events
+  // -------------------------------------------------------------------------
+
+  private pushToast(text: string, tone: "info" | "warn" | "good"): void {
+    const node = document.createElement("div");
+    node.className = `toast toast--${tone}`;
+    node.textContent = text;
+    this.hudToasts.appendChild(node);
+    while (this.hudToasts.children.length > 4) this.hudToasts.firstElementChild?.remove();
+    window.setTimeout(() => node.remove(), 3200);
+  }
+
+  private pushFeed(text: string, tone: string, points?: number): void {
+    const node = document.createElement("div");
+    node.className = `feed-item feed-item--${tone}`;
+    const label = document.createElement("span");
+    label.textContent = text;
+    node.appendChild(label);
+    if (points) {
+      const pts = document.createElement("b");
+      pts.textContent = `+${points}`;
+      node.appendChild(pts);
+    }
+    this.hudFeed.appendChild(node);
+    while (this.hudFeed.children.length > 6) this.hudFeed.firstElementChild?.remove();
+    window.setTimeout(() => node.remove(), 4200);
+  }
+
+  private pushSubtitle(speaker: string, text: string, duration: number): void {
+    this.subtitleQueue.push({ speaker, text, remaining: duration });
+    if (!this.subtitleCurrent) this.advanceSubtitle();
+  }
+
+  private advanceSubtitle(): void {
+    const next = this.subtitleQueue.shift() ?? null;
+    this.subtitleCurrent = next;
+    if (!next) {
+      this.hudSubtitle.classList.remove("subtitle--show");
+      return;
+    }
+    this.hudSubtitleSpeaker.textContent = next.speaker;
+    this.hudSubtitleText.textContent = next.text;
+    this.hudSubtitle.classList.add("subtitle--show");
+  }
+
+  private flashHitmarker(weak: boolean, kill: boolean): void {
+    this.hudHitmarker.classList.remove("hitmarker--show", "hitmarker--weak", "hitmarker--kill");
+    // Force style flush so rapid hits retrigger the CSS animation.
+    void this.hudHitmarker.offsetWidth;
+    this.hudHitmarker.classList.add("hitmarker--show");
+    if (kill) this.hudHitmarker.classList.add("hitmarker--kill");
+    else if (weak) this.hudHitmarker.classList.add("hitmarker--weak");
+    if (this.hitmarkerTimer !== null) window.clearTimeout(this.hitmarkerTimer);
+    this.hitmarkerTimer = window.setTimeout(() => {
+      this.hudHitmarker.classList.remove("hitmarker--show", "hitmarker--weak", "hitmarker--kill");
+      this.hitmarkerTimer = null;
+    }, kill ? 260 : 150);
+  }
+
+  private onDamageTaken(angle: number, amount: number): void {
+    const flash = this.hudDamage;
+    flash.classList.remove("is-active");
+    void flash.offsetWidth;
+    flash.classList.add("is-active");
+    const arrow = document.createElement("div");
+    arrow.className = "damage-arrow";
+    arrow.style.transform = `rotate(${angle}rad)`;
+    arrow.innerHTML = `<i style="opacity:${Math.min(1, 0.45 + amount / 40)}"></i>`;
+    this.damageDirs.appendChild(arrow);
+    window.setTimeout(() => arrow.remove(), 950);
+
+    if (this.game.settings.value.vibration && amount > 0.5) {
+      this.game.input.rumble(Math.min(0.8, 0.3 + amount / 50), 0.25, 120);
+    }
+  }
+
+  private setObjective(title: string, detail: string): void {
+    this.setText(this.hudObjectiveTitle, title);
+    this.setText(this.hudObjectiveDetail, detail);
+  }
+
+  private setBoss(info: { name: string; hp: number; max: number } | null): void {
+    if (!info) {
+      this.hudBoss.classList.remove("hud__boss--show");
+      this.lastBossKey = "";
+      return;
+    }
+    const pct = Math.max(0, Math.min(100, (info.hp / Math.max(1, info.max)) * 100));
+    const key = `${info.name}|${Math.ceil(pct * 2)}`;
+    if (key !== this.lastBossKey) {
+      this.lastBossKey = key;
+      this.bossName.textContent = info.name;
+      this.bossFill.style.width = `${pct}%`;
+      this.hudBoss.classList.toggle("hud__boss--critical", pct < 28);
+    }
+    this.hudBoss.classList.add("hud__boss--show");
+  }
+
+  // -------------------------------------------------------------------------
+  // Weapon wheel
+  // -------------------------------------------------------------------------
+
+  setWeaponWheel(open: boolean, defs: WeaponDef[], selectedId: WeaponId, currentId: WeaponId): void {
+    if (!open) {
+      if (this.wheelVisible) {
+        this.wheelVisible = false;
+        this.wheelRoot.classList.remove("weapon-wheel--show");
+        this.hud.classList.remove("hud--wheel-open");
+      }
+      return;
+    }
+    if (!this.wheelRoot.classList.contains("weapon-wheel--show")) {
+      this.wheelVisible = true;
+      this.wheelRoot.classList.add("weapon-wheel--show");
+      this.hud.classList.add("hud--wheel-open");
+    }
+    const signature = defs.map((d) => d.id).join(",");
+    if (signature !== this.wheelSignature || this.wheelItemEls.size !== defs.length) {
+      this.wheelSignature = signature;
+      this.wheelRing.innerHTML = "";
+      this.wheelItemEls.clear();
+      const radius = Math.max(118, Math.min(188, Math.min(window.innerWidth * 0.216, window.innerHeight * 0.285)));
+      defs.forEach((def, index) => {
+        const angle = -Math.PI / 2 + (index / Math.max(1, defs.length)) * Math.PI * 2;
+        const item = document.createElement("div");
+        item.className = "wheel-item";
+        item.dataset.wheelId = def.id;
+        item.style.left = `calc(50% + ${Math.cos(angle) * radius}px)`;
+        item.style.top = `calc(50% + ${Math.sin(angle) * radius}px)`;
+        item.innerHTML = `<span class="wheel-item__slot">${def.slot}</span><span class="wheel-item__name">${esc(def.shortName)}</span>`;
+        this.wheelRing.appendChild(item);
+        this.wheelItemEls.set(def.id, item);
+      });
+    }
+    this.wheelItemEls.forEach((el, id) => {
+      el.classList.toggle("wheel-item--selected", id === selectedId);
+      el.classList.toggle("wheel-item--equipped", id === currentId);
+    });
+    const selected = defs.find((d) => d.id === selectedId) ?? defs[0];
+    if (selected) {
+      this.setText(this.el("wheel-center-name"), selected.name);
+      this.setText(this.el("wheel-center-alt"), `ALT-FIRE · ${selected.alt.name}`);
+      this.setText(this.el("wheel-center-desc"), selected.alt.description);
+    }
+    const hint = this.el("wheel-hint");
+    this.setText(
+      hint,
+      this.touchActive
+        ? "Ведите пальцем, удерживая КОЛЕСО · отпустите для выбора"
+        : "Ведите мышь или стик к стволу · отпустите для выбора",
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // HUD build helpers
+  // -------------------------------------------------------------------------
+
+  private buildWeaponChips(): void {
+    const defs = CONTENT.weapons.list().sort((a, b) => a.slot - b.slot);
+    this.hudWeaponChips.innerHTML = "";
+    this.weaponChipEls.clear();
+    for (const def of defs) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.tabIndex = -1;
+      chip.className = "weapon-chip";
+      chip.dataset.weapon = def.id;
+      chip.title = def.name;
+      chip.innerHTML = `<span class="weapon-chip__slot">${def.slot}</span><span class="weapon-chip__name">${esc(def.shortName)}</span>`;
+      this.hudWeaponChips.appendChild(chip);
+      this.weaponChipEls.set(def.id, chip);
+    }
+  }
+
+  private buildPips(): void {
+    const dash = Array.from({ length: 2 }, () => `<span class="pip"><i></i></span>`).join("");
+    this.hudDashPips.innerHTML = dash;
+    this.hudSawPips.innerHTML = Array.from({ length: 3 }, () => `<span class="pip"><i></i></span>`).join("");
+  }
+
+  // -------------------------------------------------------------------------
+  // Per-frame HUD update
+  // -------------------------------------------------------------------------
+
+  updateHUD(dt: number): void {
+    this.syncTouchVisibility();
+    this.updateTransients(dt);
+    if (!this.hudVisible || this.lastOverlay !== "none") return;
+
+    const game = this.game;
+    const player = game.player;
+    const weapons = game.weapons;
+    const enc = game.encounter;
+    const settings = game.settings.value;
+
+    // Health / armor.
+    const hp = Math.max(0, Math.ceil(player.health));
+    this.setText(this.hudHealth, `${hp}`);
+    const hpPct = Math.max(0, Math.min(100, (player.health / Math.max(1, player.maxHealth)) * 100));
+    this.hudHealthFill.style.width = `${hpPct}%`;
+    this.hudHealthFill.classList.toggle("is-low", hpPct <= 30);
+    const armor = Math.max(0, Math.ceil(player.armor));
+    this.setText(this.hudArmor, `${armor}`);
+    const armorPct = Math.max(0, Math.min(100, (player.armor / Math.max(1, player.maxArmor)) * 100));
+    this.hudArmorFill.style.width = `${armorPct}%`;
+    const lowOpacity = hpPct < 38 ? (1 - hpPct / 38) * 0.85 : 0;
+    this.hudLowHealth.style.opacity = lowOpacity.toFixed(2);
+
+    // Tokens / FPS.
+    const tokenText = `${game.save.value.tokens}`;
+    if (tokenText !== this.lastTokens) {
+      this.lastTokens = tokenText;
+      this.hudTokens.textContent = tokenText;
+    }
+    const fpsText = settings.showFps ? `${game.fps} FPS` : "";
+    if (fpsText !== this.lastFpsText) {
+      this.lastFpsText = fpsText;
+      this.hudFps.textContent = fpsText;
+    }
+
+    this.updateWeaponHud();
+    this.updateAbilityHud();
+    this.updatePromptAndCombo();
+    this.updateWheelHintTouch();
+    this.updatePointerHint();
+
+    // Subtitle display is driven by the transient timer above; keep the boss bar synced for pause-safe HUD.
+    const boss = enc.boss;
+    if (!boss || !boss.alive) {
+      if (this.hudBoss.classList.contains("hud__boss--show") && enc.state !== "active") this.setBoss(null);
+    }
+  }
+
+  private updateWeaponHud(): void {
+    const weapons = this.game.weapons;
+    const def = weapons.currentDef;
+    const ammoMax = weapons.getMaxAmmo(def.ammoType);
+    const ammo = Math.floor(weapons.ammo[def.ammoType]);
+    const unlocked = new Set(weapons.getUnlockedDefs().map((d) => d.id));
+    const altCd = weapons.getAltCooldown(def.id);
+    const key = `${def.id}|${ammo}|${ammoMax}|${unlocked.size}|${ammo < def.ammoCost ? 1 : 0}|${altCd > 0 ? Math.ceil(altCd * 20) : 0}`;
+    if (key !== this.lastWeaponHud) {
+      this.lastWeaponHud = key;
+      this.hudWeaponName.textContent = def.name;
+      this.hudAmmo.textContent = `${ammo}`;
+      this.hudAmmoMax.textContent = `/ ${ammoMax}`;
+      this.hudAmmoType.textContent = CONTENT.ammo[def.ammoType].short;
+      this.hudAmmo.classList.toggle("is-low", ammo < def.ammoCost);
+      this.hudAltName.textContent = def.alt.name;
+      const cdPct = Math.max(0, Math.min(1, altCd / Math.max(0.1, def.alt.cooldown)));
+      this.hudAlt.style.setProperty("--alt-cd", `${cdPct * 100}%`);
+      this.hudAlt.classList.toggle("is-cooling", altCd > 0);
+    }
+    this.hudAltCd.style.width = `${Math.max(0, Math.min(1, altCd / Math.max(0.1, def.alt.cooldown))) * 100}%`;
+    // Chips reflect unlocked and current state.
+    for (const [id, chip] of this.weaponChipEls) {
+      chip.classList.toggle("weapon-chip--unlocked", unlocked.has(id));
+      chip.classList.toggle("weapon-chip--current", id === def.id);
+    }
+  }
+
+  private updateAbilityHud(): void {
+    const player = this.game.player;
+    // Dash pip fill: ready charges full, next charging pip partially filled.
+    const dashKey = `${player.dashCharges}|${Math.round((player.dashCharges < 2 ? player.dashProgress / Math.max(0.1, player.dashRecharge) : 0) * 20)}`;
+    if (dashKey !== this.lastDashKey) {
+      this.lastDashKey = dashKey;
+      const pips = this.hudDashPips.querySelectorAll<HTMLElement>(".pip > i");
+      pips.forEach((pip, index) => {
+        let fill = index < player.dashCharges ? 1 : 0;
+        if (index === player.dashCharges && player.dashCharges < 2) {
+          fill = Math.max(0, Math.min(1, player.dashProgress / Math.max(0.1, player.dashRecharge)));
+        }
+        pip.style.width = `${fill * 100}%`;
+      });
+    }
+    const fuel = Math.max(0, Math.min(player.maxChainsawFuel, player.chainsawFuel));
+    const sawKey = `${fuel}`;
+    if (sawKey !== this.lastSawKey) {
+      this.lastSawKey = sawKey;
+      this.hudSawPips.querySelectorAll<HTMLElement>(".pip > i").forEach((pip, index) => {
+        pip.style.width = `${index < fuel ? 100 : 0}%`;
+      });
+    }
+    const flameFrac = player.flameCooldownMax > 0 ? 1 - Math.max(0, Math.min(1, player.flameCooldown / player.flameCooldownMax)) : 1;
+    const flameKey = `${Math.round(flameFrac * 40)}`;
+    if (flameKey !== this.lastFlameKey) {
+      this.lastFlameKey = flameKey;
+      this.hudFlameFill.style.width = `${flameFrac * 100}%`;
+      this.hudFlameFill.parentElement?.classList.toggle("is-ready", flameFrac >= 1);
+    }
+  }
+
+  private updatePromptAndCombo(): void {
+    const game = this.game;
+    const enc = game.encounter;
+    let prompt = "";
+    if (game.world && enc.state === "active") {
+      const prompts = game.abilities.prompts(game.player, {
+        world: game.world,
+        enemies: enc.enemies,
+        nest: enc.nest,
+        npc: enc.npc,
+      });
+      const parts: string[] = [];
+      if (prompts.glory) parts.push(this.touchActive ? "GLORY KILL" : "F · GLORY KILL");
+      if (prompts.interactLabel) parts.push(this.touchActive ? prompts.interactLabel : `E · ${prompts.interactLabel}`);
+      prompt = parts.join("   ·   ");
+    }
+    if (prompt !== this.lastPrompt) {
+      this.lastPrompt = prompt;
+      this.setText(this.hudPrompt, prompt);
+      this.hudPrompt.classList.toggle("prompt--show", prompt.length > 0);
+    }
+
+    const showCombo = enc.combo >= 2 && enc.comboTimer > 0;
+    const comboKey = showCombo ? `${enc.combo}|${enc.score}` : "";
+    if (comboKey !== this.lastComboKey) {
+      this.lastComboKey = comboKey;
+      this.hudCombo.classList.toggle("hud__combo--show", showCombo);
+      if (showCombo) {
+        this.hudComboCount.textContent = `×${enc.combo}`;
+        this.hudScore.textContent = `${enc.score}`;
+      }
+    }
+    if (showCombo) {
+      this.hudComboTimer.style.width = `${Math.max(0, Math.min(1, enc.comboTimer / 3.2)) * 100}%`;
+    }
+  }
+
+  private updateWheelHintTouch(): void {
+    if (!this.wheelVisible) return;
+    const hint = this.el("wheel-hint");
+    this.setText(
+      hint,
+      this.touchActive
+        ? "Ведите пальцем, удерживая КОЛЕСО · отпустите для выбора"
+        : "Ведите мышь или стик к стволу · отпустите для выбора",
+    );
+    this.setText(this.el("wheel-header"), "АРСЕНАЛ");
+  }
+
+  private updatePointerHint(): void {
+    const game = this.game;
+    const show =
+      game.state === "playing" &&
+      !this.touchActive &&
+      !game.input.pointerLocked &&
+      !game.wheelOpen;
+    this.hudPointerHint.classList.toggle("pointer-hint--show", show);
+  }
+
+  private updateTransients(dt: number): void {
+    if (this.briefingTimer > 0) {
+      this.briefingTimer -= dt;
+      if (this.briefingTimer <= 0) this.hudBriefing.classList.remove("briefing--show");
+    }
+    const sub = this.subtitleCurrent;
+    if (sub) {
+      sub.remaining -= dt;
+      if (sub.remaining <= 0) this.advanceSubtitle();
+    } else if (this.subtitleQueue.length > 0) {
+      this.advanceSubtitle();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Settings / visual sync
+  // -------------------------------------------------------------------------
+
+  private applyVisualSettings(): void {
+    const s = this.game.settings.value;
+    this.root.style.setProperty("--crosshair-color", s.crosshairColor);
+    this.root.style.setProperty("--crosshair-size", `${s.crosshairSize}`);
+    this.touchActive = shouldUseTouchControls(s);
+    this.root.classList.toggle("touch-ui", this.touchActive);
+    document.getElementById("app")?.classList.toggle("touch-ui", this.touchActive);
+    this.syncTouchVisibility();
+    if (this.panel === "settings") {
+      // Ensure the color output text follows native picker changes.
+      const output = this.panelShell.querySelector<HTMLOutputElement>('.setting-row--color output');
+      if (output) output.textContent = s.crosshairColor.toUpperCase();
+    }
+  }
+
+  private syncTouchVisibility(): void {
+    const active = this.touchActive && this.game.state === "playing" && this.lastOverlay === "none" && !this.panel;
+    this.touch.setVisible(active);
+    this.root.classList.toggle("touch-ui", this.touchActive);
+  }
+
+  /** Called by Game after state transitions so the touch overlay follows gameplay state. */
+  refreshTouchVisibility(): void {
+    this.touchActive = shouldUseTouchControls(this.game.settings.value);
+    this.applyVisualSettings();
+  }
+
+  dispose(): void {
+    this.touch.dispose();
+    this.root.remove();
+  }
+}

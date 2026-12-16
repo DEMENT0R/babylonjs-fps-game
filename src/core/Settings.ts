@@ -11,7 +11,6 @@ export interface GameSettings {
   quality: QualityLevel;
   renderScale: number;
   bloom: boolean;
-  chromatic: boolean;
   screenShake: boolean;
   showFps: boolean;
   crosshairSize: number;
@@ -30,7 +29,6 @@ export const DEFAULT_SETTINGS: GameSettings = {
   quality: "high",
   renderScale: 1,
   bloom: true,
-  chromatic: true,
   screenShake: true,
   showFps: false,
   crosshairSize: 1,
@@ -64,7 +62,6 @@ function sanitize(raw: Partial<GameSettings> | null | undefined): GameSettings {
   }
   merged.invertY = Boolean(merged.invertY);
   merged.bloom = Boolean(merged.bloom);
-  merged.chromatic = Boolean(merged.chromatic);
   merged.screenShake = Boolean(merged.screenShake);
   merged.showFps = Boolean(merged.showFps);
   merged.vibration = Boolean(merged.vibration);

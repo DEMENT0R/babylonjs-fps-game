@@ -124,6 +124,7 @@ export class WeaponSystem {
   private swayY = 0;
   private emptyMessageCooldown = 0;
   private hookMessageCooldown = 0;
+  private viewmodelVisible = true;
 
   constructor(
     private readonly scene: Scene,
@@ -221,6 +222,7 @@ export class WeaponSystem {
     this.switchTimer = 0;
     this.emptyMessageCooldown = 0;
     this.hookMessageCooldown = 0;
+    this.viewmodelVisible = true;
     const rt = this.runtimes.get(this.currentId);
     if (rt) {
       rt.recoil = 0;
@@ -230,6 +232,12 @@ export class WeaponSystem {
     this.syncModelVisibility();
     this.applyViewmodelPose(0, 0, 0, false);
     this.bus.emit("weaponChanged", { weapon: this.currentId });
+  }
+
+  /** Hides the first-person weapon (menus, victory orbit). */
+  setViewmodelVisible(visible: boolean): void {
+    this.viewmodelVisible = visible;
+    this.syncModelVisibility();
   }
 
   needsAmmo(payload: Partial<Record<AmmoType, number>>): boolean {
@@ -341,6 +349,12 @@ export class WeaponSystem {
   }
 
   private updateViewmodel(dt: number, frame: InputFrame, allowInput: boolean): void {
+    if (!this.viewmodelVisible) {
+      for (const runtime of this.runtimes.values()) {
+        if (runtime.model.root.isEnabled()) runtime.model.root.setEnabled(false);
+      }
+      return;
+    }
     const speed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
     const moving = this.player.onGround && !this.player.dead ? clamp(speed / 9.6, 0, 1.15) : 0;
     this.bobTime += dt * (6.4 + Math.min(speed, 12) * 0.5);
@@ -384,7 +398,7 @@ export class WeaponSystem {
 
   private syncModelVisibility(): void {
     for (const runtime of this.runtimes.values()) {
-      runtime.model.root.setEnabled(runtime.def.id === this.currentId);
+      runtime.model.root.setEnabled(this.viewmodelVisible && runtime.def.id === this.currentId);
       runtime.model.flash.setEnabled(false);
     }
   }

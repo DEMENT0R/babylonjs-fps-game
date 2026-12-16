@@ -1,0 +1,796 @@
+import {
+  Color4,
+  DefaultRenderingPipeline,
+  Engine,
+  FreeCamera,
+  GlowLayer,
+  Scene,
+  Vector3,
+} from "@babylonjs/core";
+import { AbilitySystem } from "../game/Abilities";
+import { CONTENT } from "../game/content";
+import { EffectsSystem } from "../game/Effects";
+import { EncounterSystem } from "../game/Encounter";
+import { computeStats, nextUpgradeCost, upgradeLevel } from "../game/loadout";
+import { LootSystem } from "../game/Loot";
+import { Player } from "../game/Player";
+import { ProjectileSystem } from "../game/Projectiles";
+import type { GameEventMap, UpgradeId, WeaponId } from "../game/types";
+import { buildArena, type ArenaRuntime } from "../game/world/ArenaBuilder";
+import { WeaponSystem } from "../game/Weapons";
+import { UI } from "../ui/UI";
+import { shouldUseTouchControls } from "../ui/TouchControls";
+import { AudioSystem } from "./Audio";
+import { EventBus } from "./EventBus";
+import { InputManager, type InputFrame } from "./Input";
+import { SaveManager } from "./SaveData";
+import { SettingsManager } from "./Settings";
+
+function nextFrame(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  requestAnimationFrame(() => resolve());
+  return promise;
+}
+
+export type GameState = "boot" | "menu" | "playing" | "paused" | "dead" | "cleared" | "victory";
+
+declare global {
+  interface Window {
+    __eternal?: { game: Game; content: typeof CONTENT };
+  }
+}
+
+/**
+ * Top-level orchestrator: owns Babylon.js rendering, all gameplay systems and the UI.
+ * Screens are DOM overlays; the 3D scene stays live behind menus/pause.
+ */
+export class Game {
+  readonly canvas: HTMLCanvasElement;
+  readonly settings: SettingsManager;
+  readonly save: SaveManager;
+  readonly input: InputManager;
+  readonly audio: AudioSystem;
+  readonly bus: EventBus<GameEventMap>;
+
+  engine!: Engine;
+  scene!: Scene;
+  camera!: FreeCamera;
+  pipeline!: DefaultRenderingPipeline;
+  glow!: GlowLayer;
+
+  effects!: EffectsSystem;
+  projectiles!: ProjectileSystem;
+  player!: Player;
+  weapons!: WeaponSystem;
+  loot!: LootSystem;
+  encounter!: EncounterSystem;
+  abilities!: AbilitySystem;
+  ui!: UI;
+
+  /** Active arena (or menu showcase) collision/visual runtime. */
+  world: ArenaRuntime | null = null;
+  state: GameState = "boot";
+  fps = 60;
+  wheelOpen = false;
+
+  private arenaIndex = 0;
+  private lastTime = 0;
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private menuTime = 0;
+  private expectPointerLock = true;
+
+  private wheelSelectedId: WeaponId = "shotgun";
+  private wheelAccumX = 0;
+  private wheelAccumY = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.settings = new SettingsManager();
+    this.save = new SaveManager();
+    this.bus = new EventBus<GameEventMap>();
+    this.audio = new AudioSystem();
+    this.input = new InputManager(canvas);
+  }
+
+  // -------------------------------------------------------------------------
+  // Boot
+  // -------------------------------------------------------------------------
+
+  async init(onProgress?: (progress: number, text: string) => void): Promise<void> {
+    onProgress?.(8, "Инициализация Babylon.js…");
+    await nextFrame();
+
+    this.engine = new Engine(
+      this.canvas,
+      true,
+      {
+        antialias: true,
+        preserveDrawingBuffer: false,
+        stencil: true,
+        powerPreference: "high-performance",
+        failIfMajorPerformanceCaveat: false,
+      },
+      false,
+    );
+    this.engine.setHardwareScalingLevel(1);
+
+    this.scene = new Scene(this.engine);
+    this.scene.skipPointerMovePicking = true;
+    this.scene.collisionsEnabled = false;
+    this.scene.clearColor = new Color4(0.02, 0.015, 0.012, 1);
+    this.camera = new FreeCamera("playerCamera", new Vector3(0, 1.68, 0), this.scene);
+    this.camera.minZ = 0.06;
+    this.camera.maxZ = 420;
+    this.camera.fov = 1.1;
+    this.scene.activeCamera = this.camera;
+
+    onProgress?.(28, "Сборка боевых систем…");
+    await nextFrame();
+
+    this.effects = new EffectsSystem(this.scene);
+    this.projectiles = new ProjectileSystem(this.scene, this.effects, this.audio);
+    this.player = new Player(this.camera, this.effects, this.audio, this.bus);
+    this.weapons = new WeaponSystem(this.scene, this.camera, this.player, this.effects, this.audio, this.projectiles, this.bus);
+    this.loot = new LootSystem(this.scene, this.effects, this.audio, this.bus, this.player, this.weapons);
+    this.encounter = new EncounterSystem(this.player, this.effects, this.audio, this.bus, this.projectiles, this.weapons, this.loot);
+    this.abilities = new AbilitySystem(this.effects, this.audio, this.bus);
+
+    const rumble = (strong: number, weak: number, ms: number): void => {
+      if (this.settings.value.vibration) this.input.rumble(strong, weak, ms);
+    };
+    this.weapons.rumble = rumble;
+    this.abilities.rumble = rumble;
+    this.loot.onToken = (amount) => {
+      this.save.update((save) => {
+        save.tokens += amount;
+      });
+    };
+
+    this.setupPipeline();
+
+    onProgress?.(56, "Подключение интерфейса…");
+    this.ui = new UI(this);
+    this.bindEvents();
+
+    onProgress?.(74, "Генерация арены…");
+    await nextFrame();
+    this.buildMenuWorld();
+    this.state = "menu";
+    this.applySettings();
+
+    this.audio.setSettings(this.settings.value.masterVolume, this.settings.value.musicVolume, this.settings.value.sfxVolume);
+    this.audio.setMusicMode("menu");
+    this.audio.setAmbientTheme("foundry");
+    this.audio.setIntensity(0);
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+
+    this.ui.showMainMenu();
+
+    if (import.meta.env.DEV) {
+      window.__eternal = { game: this, content: CONTENT };
+    }
+
+    onProgress?.(100, "Готово");
+    this.lastTime = performance.now();
+    this.engine.runRenderLoop(this.frame);
+  }
+
+  private setupPipeline(): void {
+    const pipeline = new DefaultRenderingPipeline("eternalPipeline", true, this.scene, [this.camera]);
+    pipeline.fxaaEnabled = true;
+    pipeline.bloomEnabled = true;
+    pipeline.bloomThreshold = 0.78;
+    pipeline.bloomWeight = 0.42;
+    pipeline.bloomKernel = 64;
+    pipeline.bloomScale = 0.5;
+    // Keep Babylon's direct sRGB output: ACES tone mapping + vignette crushed the dark
+    // industrial palette and made the unlit sky and textures look washed out.
+    pipeline.imageProcessingEnabled = false;
+    pipeline.grainEnabled = true;
+    pipeline.grain.intensity = 5.5;
+    pipeline.grain.animated = true;
+    this.pipeline = pipeline;
+
+    this.glow = new GlowLayer("glow", this.scene, { mainTextureSamples: 1, blurKernelSize: 32 });
+    this.glow.intensity = 0.65;
+    this.applyPipelineSettings();
+  }
+
+  private applyPipelineSettings(): void {
+    if (!this.pipeline) return;
+    const s = this.settings.value;
+    const low = s.quality === "low";
+    this.pipeline.bloomEnabled = s.bloom && !low;
+    this.pipeline.grainEnabled = !low;
+    this.pipeline.fxaaEnabled = true;
+    this.glow.intensity = low ? 0.34 : s.quality === "medium" ? 0.52 : 0.66;
+    this.pipeline.bloomKernel = s.quality === "high" ? 64 : 40;
+  }
+
+  // -------------------------------------------------------------------------
+  // Global events / settings
+  // -------------------------------------------------------------------------
+
+  private bindEvents(): void {
+    this.bus.on("arenaCleared", () => {
+      if (this.state === "playing") this.handleArenaCleared();
+    });
+    this.settings.subscribe(() => this.applySettings());
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("resize", this.onResize);
+    document.addEventListener("pointerlockchange", this.onPointerLockChange);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+  }
+
+  private applySettings(): void {
+    if (!this.engine || !this.player || !this.camera) return;
+    const s = this.settings.value;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.engine.setHardwareScalingLevel(1 / Math.max(0.5, dpr * s.renderScale));
+    this.engine.resize();
+    const width = window.innerWidth || this.canvas.clientWidth || 1280;
+    const height = window.innerHeight || this.canvas.clientHeight || 720;
+    this.player.setSettings(s, width / Math.max(1, height));
+    this.audio.setSettings(s.masterVolume, s.musicVolume, s.sfxVolume);
+    this.applyPipelineSettings();
+
+    const touch = shouldUseTouchControls(s);
+    this.expectPointerLock = !touch;
+    this.input.setAutoPointerLock(this.expectPointerLock);
+    if (!this.expectPointerLock && this.input.pointerLocked) this.input.exitPointerLock();
+    this.ui?.refreshTouchVisibility();
+  }
+
+  private readonly onResize = (): void => {
+    if (!this.engine) return;
+    this.engine.resize();
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.player?.setSettings(this.settings.value, aspect);
+  };
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (event.repeat || event.code !== "Escape") return;
+    if (this.state === "playing") {
+      // When pointer lock is active the browser exits it on Escape; pointerlockchange pauses.
+      if (this.input.pointerLocked && this.expectPointerLock) return;
+      if (this.wheelOpen) {
+        this.closeWeaponWheel(false);
+        return;
+      }
+      this.pause();
+      return;
+    }
+    if (this.state === "paused" || this.state === "menu" || this.state === "cleared" || this.state === "victory" || this.state === "dead") {
+      this.ui?.handleEscape();
+    }
+  };
+
+  private readonly onPointerLockChange = (): void => {
+    if (document.pointerLockElement === this.canvas) return;
+    if (this.state === "playing" && this.expectPointerLock) {
+      if (this.wheelOpen) this.closeWeaponWheel(false);
+      this.pause();
+    }
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    if (document.hidden && this.state === "playing") this.pause();
+  };
+
+  // -------------------------------------------------------------------------
+  // Menu world & camera
+  // -------------------------------------------------------------------------
+
+  private buildMenuWorld(): void {
+    this.teardownArena();
+    this.weapons.setViewmodelVisible(false);
+    const arena = CONTENT.arenas.get("arena_foundry_yard");
+    this.world = buildArena(this.scene, arena, { quality: this.settings.value.quality });
+    this.player.setWorld(null);
+    this.menuTime = 0;
+    this.audio.setAmbientTheme(arena.theme);
+  }
+
+  private updateMenuCamera(dt: number, victory: boolean): void {
+    this.menuTime += dt;
+    if (!this.camera) return;
+    if (!victory) {
+      const angle = this.menuTime * 0.085 + 0.6;
+      const radius = 14.2;
+      this.camera.position.set(
+        Math.sin(angle) * radius,
+        5.7 + Math.sin(this.menuTime * 0.3) * 0.8,
+        Math.cos(angle) * radius - 1.2,
+      );
+      this.camera.setTarget(new Vector3(0, 2.2, 0.6));
+    } else {
+      const angle = this.menuTime * 0.11 + 2.1;
+      const radius = 22;
+      this.camera.position.set(Math.sin(angle) * radius, 9.5 + Math.sin(this.menuTime * 0.24) * 1.1, Math.cos(angle) * radius);
+      this.camera.setTarget(new Vector3(0, 4.2, 1.5));
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Arena lifecycle
+  // -------------------------------------------------------------------------
+
+  private teardownArena(): void {
+    this.closeWeaponWheel(false);
+    this.encounter?.dispose();
+    this.effects?.clear();
+    this.projectiles?.clear();
+    this.loot?.clear();
+    this.world?.dispose();
+    this.world = null;
+    this.player?.setWorld(null);
+  }
+
+  private loadArena(index: number, options: { newCampaign?: boolean } = {}): void {
+    const arena = CONTENT.arenaOrder[index];
+    if (!arena) return;
+    const mission = CONTENT.missionOf(arena.id);
+    const quest = CONTENT.questOf(arena.id);
+
+    this.teardownArena();
+    this.arenaIndex = index;
+    this.wheelOpen = false;
+    this.input.reset();
+
+    this.world = buildArena(this.scene, arena, { quality: this.settings.value.quality });
+    this.player.setWorld(this.world);
+
+    this.player.applyLoadout(computeStats(this.save.value.upgrades));
+    this.weapons.onArenaStart(this.save.value.unlockedWeapons);
+    this.player.spawnAt(arena.playerStart.x, arena.playerStart.z, arena.playerStart.yaw, true);
+
+    this.state = "playing";
+    this.ui.beginArena(mission, arena, quest);
+    this.encounter.startArena(arena, quest, mission, index, this.world);
+
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+    this.audio.setMusicMode(quest.type === "boss" ? "boss" : "game");
+    this.audio.setAmbientTheme(arena.theme);
+    this.audio.setIntensity(quest.type === "boss" ? 0.85 : 0.25);
+    this.audio.playSfx("missionStart", { volume: 0.5, delay: 0.08 });
+
+    this.bus.emit("subtitle", { speaker: "ВЕГА", text: quest.description, duration: 5.4 });
+
+    this.input.setCapture(true);
+    this.input.setAutoPointerLock(this.expectPointerLock);
+    this.ui.setWeaponWheel(false, [], this.weapons.currentId, this.weapons.currentId);
+    if (this.expectPointerLock) this.input.requestPointerLock();
+
+    if (options.newCampaign) {
+      window.setTimeout(() => {
+        if (this.state !== "playing") return;
+        const text = shouldUseTouchControls(this.settings.value)
+          ? "Стик — движение · свайп справа — обзор · GLORY добивает оглушённых"
+          : "F — Glory Kill · C — бензопила · G — огнемёт · Q — колесо оружия";
+        this.bus.emit("toast", { text, tone: "info" });
+      }, 5200);
+    }
+  }
+
+  startNew(): void {
+    this.audio.unlock();
+    this.save.resetCampaign();
+    this.player.applyLoadout(computeStats(this.save.value.upgrades));
+    this.player.resetForNewCampaign();
+    this.weapons.setUnlocked(this.save.value.unlockedWeapons, true);
+    this.loadArena(0, { newCampaign: true });
+  }
+
+  continueGame(): void {
+    const save = this.save.value;
+    if (!save.hasProgress || save.completed) return;
+    this.audio.unlock();
+    const index = Math.max(0, Math.min(CONTENT.arenaOrder.length - 1, save.arenaIndex));
+    this.player.applyLoadout(computeStats(save.upgrades));
+    this.player.resetForNewCampaign();
+    this.player.armor = Math.min(this.player.maxArmor, Math.max(25, this.player.armor));
+    this.weapons.setUnlocked(save.unlockedWeapons, true);
+    this.loadArena(index);
+  }
+
+  restartArena(): void {
+    const arena = CONTENT.arenaOrder[this.arenaIndex];
+    if (!arena || !this.world) return;
+    const mission = CONTENT.missionOf(arena.id);
+    const quest = CONTENT.questOf(arena.id);
+
+    this.closeWeaponWheel(false);
+    this.encounter.dispose();
+    this.effects.clear();
+    this.projectiles.clear();
+    this.input.reset();
+    this.wheelOpen = false;
+
+    this.player.dead = false;
+    this.player.applyLoadout(computeStats(this.save.value.upgrades));
+    this.player.reviveFull();
+    this.weapons.onArenaStart(this.save.value.unlockedWeapons);
+    this.player.spawnAt(arena.playerStart.x, arena.playerStart.z, arena.playerStart.yaw, true);
+
+    this.state = "playing";
+    this.ui.beginArena(mission, arena, quest);
+    this.encounter.startArena(arena, quest, mission, this.arenaIndex, this.world);
+
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+    this.audio.setMusicMode(quest.type === "boss" ? "boss" : "game");
+    this.audio.setAmbientTheme(arena.theme);
+    this.audio.setIntensity(quest.type === "boss" ? 0.85 : 0.25);
+    this.audio.playSfx("missionStart", { volume: 0.45, delay: 0.08 });
+    this.bus.emit("subtitle", { speaker: "ВЕГА", text: quest.description, duration: 4.6 });
+
+    this.input.setCapture(true);
+    this.input.setAutoPointerLock(this.expectPointerLock);
+    if (this.expectPointerLock) this.input.requestPointerLock();
+  }
+
+  retryArena(): void {
+    this.restartArena();
+  }
+
+  // -------------------------------------------------------------------------
+  // Pause / resume / death / clear / victory / menu
+  // -------------------------------------------------------------------------
+
+  pause(): void {
+    if (this.state !== "playing") return;
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+    this.state = "paused";
+    this.input.setCapture(false);
+    this.input.exitPointerLock();
+    this.audio.setDuck(1);
+    this.audio.setPaused(true);
+    this.ui.showPause();
+  }
+
+  resume(): void {
+    if (this.state !== "paused") return;
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+    this.state = "playing";
+    this.input.setCapture(true);
+    this.input.setAutoPointerLock(this.expectPointerLock);
+    this.ui.hideOverlaysForResume();
+    if (this.expectPointerLock) this.input.requestPointerLock();
+  }
+
+  private handlePlayerDeath(): void {
+    if (this.state !== "playing") return;
+    this.state = "dead";
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+    this.input.setCapture(false);
+    this.input.exitPointerLock();
+    this.save.update((save) => {
+      save.totalDeaths += 1;
+    });
+    this.audio.setDuck(0.55);
+    this.audio.setIntensity(0.08);
+    this.ui.showDeath();
+  }
+
+  private handleArenaCleared(): void {
+    if (this.state !== "playing") return;
+    const result = this.encounter.completion;
+    if (!result) return;
+    this.state = "cleared";
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+    this.input.setCapture(false);
+    this.input.exitPointerLock();
+    this.audio.setDuck(1);
+    this.audio.setIntensity(0.18);
+
+    const total = CONTENT.arenaOrder.length;
+    const nextIndex = Math.min(total, this.arenaIndex + 1);
+    const finalArena = nextIndex >= total;
+    const unlocked = [...this.save.value.unlockedWeapons];
+    if (result.unlockWeapon) {
+      const id = result.unlockWeapon as WeaponId;
+      if (!unlocked.includes(id)) unlocked.push(id);
+    }
+    this.save.update((save) => {
+      save.hasProgress = true;
+      save.tokens += result.tokens;
+      save.unlockedWeapons = unlocked;
+      save.arenaIndex = nextIndex;
+      save.totalKills += result.kills;
+      save.totalGloryKills += result.gloryKills;
+      save.totalChainsawKills += result.chainsawKills;
+      save.totalTimeSec += result.elapsed;
+      save.completed = finalArena;
+    });
+    this.ui.showArenaComplete();
+  }
+
+  proceedAfterClear(): void {
+    if (this.state !== "cleared") return;
+    this.audio.unlock();
+    const next = this.save.value.arenaIndex;
+    if (next >= CONTENT.arenaOrder.length) {
+      this.enterVictory();
+      return;
+    }
+    this.loadArena(next);
+  }
+
+  private enterVictory(): void {
+    if (this.state !== "cleared") return;
+    this.state = "victory";
+    if (this.wheelOpen) this.closeWeaponWheel(false);
+    this.input.setCapture(false);
+    this.input.exitPointerLock();
+    this.projectiles.clear();
+    this.effects.clear();
+    this.weapons.setViewmodelVisible(false);
+    this.menuTime = 0;
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+    this.audio.setMusicMode("menu");
+    this.audio.setAmbientTheme("throne");
+    this.audio.setIntensity(0);
+    this.ui.showVictory();
+  }
+
+  goToMenu(): void {
+    if (this.state === "menu") return;
+    this.wheelOpen = false;
+    this.state = "menu";
+    this.input.setCapture(false);
+    this.input.exitPointerLock();
+    this.input.reset();
+    this.audio.setPaused(false);
+    this.audio.setDuck(1);
+    this.audio.setMusicMode("menu");
+    this.audio.setIntensity(0);
+    this.buildMenuWorld();
+    this.audio.setAmbientTheme("foundry");
+    this.ui.showMainMenu();
+  }
+
+  buyUpgrade(id: UpgradeId): void {
+    const def = CONTENT.upgrades.get(id);
+    const level = upgradeLevel(this.save.value.upgrades, id);
+    if (level >= def.maxLevel) return;
+    const cost = nextUpgradeCost(def, level);
+    if (cost === null || this.save.value.tokens < cost) {
+      this.audio.playSfx("deny", { volume: 0.6 });
+      this.bus.emit("toast", { text: "Недостаточно очков арсенала", tone: "warn" });
+      return;
+    }
+    this.save.update((save) => {
+      save.tokens -= cost;
+      save.upgrades[id] = level + 1;
+    });
+    this.player.applyLoadout(computeStats(this.save.value.upgrades));
+    this.weapons.refreshCapacities();
+    this.audio.playSfx("pickupToken", { volume: 0.5 });
+    this.bus.emit("toast", { text: `Улучшение установлено: ${def.name}`, tone: "good" });
+  }
+
+  // -------------------------------------------------------------------------
+  // Weapon wheel
+  // -------------------------------------------------------------------------
+
+  private openWeaponWheel(): void {
+    if (this.wheelOpen) return;
+    this.wheelOpen = true;
+    this.wheelSelectedId = this.weapons.currentId;
+    this.wheelAccumX = 0;
+    this.wheelAccumY = 0;
+    this.audio.setDuck(0.68);
+    this.audio.playSfx("uiHover", { volume: 0.3 });
+  }
+
+  private closeWeaponWheel(confirm: boolean): void {
+    if (!this.wheelOpen) return;
+    this.wheelOpen = false;
+    this.wheelAccumX = 0;
+    this.wheelAccumY = 0;
+    const selected = this.wheelSelectedId;
+    this.audio.setDuck(1);
+    if (confirm) {
+      this.weapons.setCurrent(selected);
+      this.audio.playSfx("uiClick", { volume: 0.35 });
+    }
+    this.ui?.setWeaponWheel(false, [], this.weapons.currentId, this.weapons.currentId);
+  }
+
+  private updateWeaponWheel(frame: InputFrame): void {
+    if (!this.wheelOpen) {
+      if (frame.wheelPressed) this.openWeaponWheel();
+      return;
+    }
+    this.wheelAccumX += frame.lookX + frame.wheelDragX;
+    this.wheelAccumY += frame.lookY + frame.wheelDragY;
+
+    const defs = this.weapons.getUnlockedDefs();
+    if (frame.weaponSlot !== null) {
+      const picked = defs.find((def) => def.slot === frame.weaponSlot);
+      if (picked) {
+        this.wheelSelectedId = picked.id;
+        this.wheelAccumX = 0;
+        this.wheelAccumY = 0;
+        this.audio.playSfx("uiHover", { volume: 0.28 });
+      }
+    } else if (frame.nextPressed) {
+      this.cycleWheelSelection(1);
+    } else if (frame.prevPressed) {
+      this.cycleWheelSelection(-1);
+    } else {
+      const magnitude = Math.hypot(this.wheelAccumX, this.wheelAccumY);
+      if (magnitude >= 24) this.selectWheelByAngle(Math.atan2(this.wheelAccumY, this.wheelAccumX));
+    }
+
+    if (!frame.wheel) {
+      this.closeWeaponWheel(true);
+      return;
+    }
+    if (this.wheelSelectedId !== this.weapons.currentId && defs.some((def) => def.id === this.wheelSelectedId)) {
+      this.ui.setWeaponWheel(true, defs, this.wheelSelectedId, this.weapons.currentId);
+    } else {
+      this.ui.setWeaponWheel(true, defs, this.wheelSelectedId, this.weapons.currentId);
+    }
+  }
+
+  private selectWheelByAngle(angle: number): void {
+    const defs = this.weapons.getUnlockedDefs();
+    if (defs.length === 0) return;
+    let bestId = this.wheelSelectedId;
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < defs.length; i++) {
+      const slotAngle = -Math.PI / 2 + (i / defs.length) * Math.PI * 2;
+      const diff = Math.abs(Math.atan2(Math.sin(angle - slotAngle), Math.cos(angle - slotAngle)));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestId = defs[i].id;
+      }
+    }
+    if (bestId !== this.wheelSelectedId) {
+      this.wheelSelectedId = bestId;
+      this.audio.playSfx("uiHover", { volume: 0.28 });
+    }
+  }
+
+  private cycleWheelSelection(direction: number): void {
+    const defs = this.weapons.getUnlockedDefs();
+    if (defs.length === 0) return;
+    const index = defs.findIndex((def) => def.id === this.wheelSelectedId);
+    const next = defs[(Math.max(0, index) + direction + defs.length) % defs.length];
+    if (next && next.id !== this.wheelSelectedId) {
+      this.wheelSelectedId = next.id;
+      this.audio.playSfx("uiHover", { volume: 0.28 });
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Main frame
+  // -------------------------------------------------------------------------
+
+  private updatePlaying(dt: number): void {
+    const world = this.world;
+    if (!world) return;
+    const frame = this.input.sample(dt);
+    if (frame.pausePressed) {
+      this.pause();
+      return;
+    }
+    this.updateWeaponWheel(frame);
+
+    const controlled = !this.wheelOpen;
+    const simDt = dt * (this.wheelOpen ? 0.22 : 1);
+
+    this.player.update(simDt, frame, controlled);
+
+    if (controlled) {
+      this.abilities.update(simDt, frame, this.player, {
+        world,
+        enemies: this.encounter.enemies,
+        nest: this.encounter.nest,
+        npc: this.encounter.npc,
+      });
+    }
+
+    this.weapons.update(simDt, frame, controlled, {
+      world,
+      enemies: this.encounter.enemies,
+      nest: this.encounter.nest,
+    });
+
+    this.encounter.update(simDt);
+    if (this.state !== "playing") {
+      world.update(dt * 0.4);
+      this.effects.update(dt);
+      return;
+    }
+
+    this.projectiles.update(simDt, {
+      world,
+      player: this.player,
+      enemies: this.encounter.enemies,
+      nest: this.encounter.nest,
+      onPlayerHitFeedback: (feedback) => this.bus.emit("hitmarker", feedback),
+    });
+
+    this.loot.update(simDt, world);
+    world.update(simDt);
+    this.effects.update(simDt);
+
+    if (this.player.dead) {
+      this.handlePlayerDeath();
+      return;
+    }
+
+    if (this.wheelOpen) {
+      this.ui.setWeaponWheel(true, this.weapons.getUnlockedDefs(), this.wheelSelectedId, this.weapons.currentId);
+    }
+
+    const threat =
+      this.encounter.aliveCount() +
+      this.encounter.pendingCount +
+      (this.encounter.nest && this.encounter.nest.alive ? 1 : 0);
+    const bossFight = this.encounter.boss !== null;
+    if (bossFight) {
+      this.audio.setIntensity(Math.max(0.85, Math.min(1, 0.82 + threat * 0.025)));
+    } else {
+      this.audio.setIntensity(Math.max(0.2, Math.min(0.95, 0.22 + threat * 0.085)));
+    }
+
+    this.ui.updateHUD(dt);
+  }
+
+  private readonly frame = (): void => {
+    const now = performance.now();
+    let dt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    if (!Number.isFinite(dt) || dt <= 0) dt = 1 / 60;
+    dt = Math.min(dt, 0.05);
+
+    this.fpsAccum += dt;
+    this.fpsFrames += 1;
+    if (this.fpsAccum >= 0.5) {
+      this.fps = Math.max(1, Math.round(this.fpsFrames / this.fpsAccum));
+      this.fpsAccum = 0;
+      this.fpsFrames = 0;
+    }
+
+    switch (this.state) {
+      case "menu":
+        this.updateMenuCamera(dt, false);
+        this.world?.update(dt);
+        this.effects.update(dt);
+        break;
+      case "playing":
+        this.updatePlaying(dt);
+        break;
+      case "paused": {
+        const frame = this.input.sample(dt);
+        if (frame.pausePressed) this.resume();
+        break;
+      }
+      case "dead":
+        this.effects.update(dt);
+        this.world?.update(dt);
+        this.player.update(dt, this.input.sample(dt), false);
+        break;
+      case "cleared":
+        this.world?.update(dt);
+        this.effects.update(dt);
+        break;
+      case "victory":
+        this.updateMenuCamera(dt, true);
+        this.world?.update(dt);
+        break;
+      default:
+        break;
+    }
+
+    if (this.scene && this.camera) this.scene.render();
+  };
+}

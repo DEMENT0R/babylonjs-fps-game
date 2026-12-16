@@ -176,6 +176,10 @@ export class EncounterSystem {
     return count;
   }
 
+  get pendingCount(): number {
+    return this.pending.length;
+  }
+
   remainingThreats(): number {
     return this.aliveCount() + this.pending.length + (this.nest && this.nest.alive ? 1 : 0);
   }
