@@ -83,6 +83,8 @@ export class Game {
   private wheelSelectedId: WeaponId = "shotgun";
   private wheelAccumX = 0;
   private wheelAccumY = 0;
+  private wheelMoved = false;
+  private wheelOpenedAt = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -365,7 +367,7 @@ export class Game {
         if (this.state !== "playing") return;
         const text = shouldUseTouchControls(this.settings.value)
           ? "Стик — движение · свайп справа — обзор · GLORY добивает оглушённых"
-          : "F — Glory Kill / Кровавый удар · C — бензопила · G — огнемёт · Q — колесо оружия";
+          : "E — Glory Kill / действие / Кровавый удар · C — бензопила · R — огнемёт · Q — колесо оружия";
         this.bus.emit("toast", { text, tone: "info" });
       }, 5200);
     }
@@ -580,6 +582,8 @@ export class Game {
     this.wheelSelectedId = this.weapons.currentId;
     this.wheelAccumX = 0;
     this.wheelAccumY = 0;
+    this.wheelMoved = false;
+    this.wheelOpenedAt = performance.now();
     this.audio.setDuck(0.68);
     this.audio.playSfx("uiHover", { volume: 0.3 });
   }
@@ -590,9 +594,14 @@ export class Game {
     this.wheelAccumX = 0;
     this.wheelAccumY = 0;
     const selected = this.wheelSelectedId;
+    // Doom Eternal wheel behavior: quick tap (under ~230 ms, no selection change) swaps
+    // to the previous weapon; holding lets the player aim/scroll and pick normally.
+    const quickTap = !this.wheelMoved && performance.now() - this.wheelOpenedAt < 230;
+    this.wheelMoved = false;
     this.audio.setDuck(1);
     if (confirm) {
-      this.weapons.setCurrent(selected);
+      if (quickTap) this.weapons.switchToPrevious();
+      else this.weapons.setCurrent(selected);
       this.audio.playSfx("uiClick", { volume: 0.35 });
     }
     this.ui?.setWeaponWheel(false, [], this.weapons.currentId, this.weapons.currentId);
@@ -610,6 +619,7 @@ export class Game {
     if (frame.weaponSlot !== null) {
       const picked = defs.find((def) => def.slot === frame.weaponSlot);
       if (picked) {
+        if (picked.id !== this.wheelSelectedId) this.wheelMoved = true;
         this.wheelSelectedId = picked.id;
         this.wheelAccumX = 0;
         this.wheelAccumY = 0;
@@ -650,6 +660,7 @@ export class Game {
     }
     if (bestId !== this.wheelSelectedId) {
       this.wheelSelectedId = bestId;
+      this.wheelMoved = true;
       this.audio.playSfx("uiHover", { volume: 0.28 });
     }
   }
@@ -661,6 +672,7 @@ export class Game {
     const next = defs[(Math.max(0, index) + direction + defs.length) % defs.length];
     if (next && next.id !== this.wheelSelectedId) {
       this.wheelSelectedId = next.id;
+      this.wheelMoved = true;
       this.audio.playSfx("uiHover", { volume: 0.28 });
     }
   }

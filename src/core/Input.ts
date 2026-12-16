@@ -93,16 +93,17 @@ const HELD_ACTIONS: HeldAction[] = [
   "wheel",
 ];
 
-const KEYBOARD_ACTIONS: Record<string, HeldAction> = {
-  Space: "jump",
-  ShiftLeft: "dash",
-  ShiftRight: "dash",
-  KeyF: "glory",
-  KeyE: "interact",
-  KeyC: "chainsaw",
-  KeyG: "flame",
-  KeyQ: "wheel",
-  Tab: "wheel",
+// Doom Eternal-like PC defaults: E is the single Glory Kill / interact / Blood Punch context
+// key, C chainsaw, R Flame Belch, Q (or Tab) weapon wheel. F/G are not bound to these actions.
+const KEYBOARD_ACTIONS: Record<string, HeldAction[]> = {
+  Space: ["jump"],
+  ShiftLeft: ["dash"],
+  ShiftRight: ["dash"],
+  KeyE: ["glory", "interact"],
+  KeyC: ["chainsaw"],
+  KeyR: ["flame"],
+  KeyQ: ["wheel"],
+  Tab: ["wheel"],
 };
 
 const KEYBOARD_MOVE: Record<string, [number, number]> = {
@@ -337,10 +338,10 @@ export class InputManager {
         const digit = Number(code.slice(5));
         if (digit >= 1 && digit <= 5) weaponSlot = digit;
       }
-      const action = KEYBOARD_ACTIONS[code];
-      if (action) {
+      const actions = KEYBOARD_ACTIONS[code];
+      if (actions) {
         if (!keyboardPressed) keyboardPressed = new Set();
-        keyboardPressed.add(action);
+        for (const action of actions) keyboardPressed.add(action);
       }
     }
     this.pressedKeys.clear();
@@ -369,9 +370,9 @@ export class InputManager {
       this.previousHeld[action] = held;
     }
 
-    // Inputs that are only edge-triggered.
-    const wheelNext = this.wheelAccum > 0;
-    const wheelPrev = this.wheelAccum < 0;
+    // Inputs that are only edge-triggered. Wheel up = next (deltaY < 0), down = previous.
+    const wheelNext = this.wheelAccum < 0;
+    const wheelPrev = this.wheelAccum > 0;
     const padNext = pad.next && !this.padPrevNext;
     const padPrev = pad.prev && !this.padPrevPrev;
     this.padPrevNext = pad.next;
@@ -502,7 +503,7 @@ export class InputManager {
     if (!this.captureEnabled) return;
     if (!this.pointerLocked) return;
     event.preventDefault();
-    this.wheelAccum += Math.sign(event.deltaY);
+    this.wheelAccum += Math.sign(event.deltaY); // positive = wheel down; flipped in sample()
   };
 
   private readonly onContextMenu = (event: MouseEvent): void => {
@@ -539,7 +540,7 @@ export class InputManager {
     if (action === "fire") return this.mouseButtons.has(0);
     if (action === "altFire") return this.mouseButtons.has(2);
     for (const code of this.keys) {
-      if (KEYBOARD_ACTIONS[code] === action) return true;
+      if (KEYBOARD_ACTIONS[code]?.includes(action)) return true;
     }
     return false;
   }
@@ -607,17 +608,20 @@ export class InputManager {
     snapshot.lookX = lookX * GAMEPAD_LOOK_SPEED_X * clampedDt;
     snapshot.lookY = lookY * GAMEPAD_LOOK_SPEED_Y * clampedDt;
 
+    // Xbox-style Doom Eternal defaults: A jump, B dash, X chainsaw, Y Flame Belch,
+    // RB weapon wheel (tap previous / hold choose), R3 Glory Kill + interact + Blood Punch,
+    // RT fire, LT alt-fire. LB is Equipment Launcher in Doom Eternal, not implemented here.
     snapshot.buttons.fire = button(7) > 0.3;
     snapshot.buttons.altFire = button(6) > 0.3;
     snapshot.buttons.jump = pressed(0);
-    snapshot.buttons.chainsaw = pressed(1);
-    snapshot.buttons.glory = pressed(2);
-    snapshot.buttons.interact = pressed(2);
-    snapshot.buttons.wheel = pressed(3);
-    snapshot.buttons.flame = pressed(4);
-    snapshot.buttons.dash = pressed(5);
-    snapshot.next = pressed(15);
-    snapshot.prev = pressed(14);
+    snapshot.buttons.dash = pressed(1);
+    snapshot.buttons.chainsaw = pressed(2);
+    snapshot.buttons.flame = pressed(3);
+    snapshot.buttons.wheel = pressed(5);
+    snapshot.buttons.glory = pressed(11);
+    snapshot.buttons.interact = pressed(11);
+    snapshot.next = false;
+    snapshot.prev = false;
     const start = pressed(9);
     if (start && !this.padPrevStart) this.padPauseEdge = true;
     this.padPrevStart = start;
