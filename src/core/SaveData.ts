@@ -1,3 +1,4 @@
+import { CONTENT } from "../game/content";
 import type { UpgradeId, WeaponId } from "../game/types";
 
 export interface CampaignSave {
@@ -36,25 +37,45 @@ export function freshCampaign(): CampaignSave {
   };
 }
 
+function nonNegativeInt(value: unknown): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
+}
+
 function sanitize(raw: Partial<CampaignSave> | null | undefined): CampaignSave {
   const base = freshCampaign();
   if (!raw || raw.version !== 1) return base;
-  const weapons = Array.isArray(raw.unlockedWeapons)
-    ? raw.unlockedWeapons.filter((w): w is WeaponId => typeof w === "string")
-    : [];
+  const rawWeapons: unknown[] = Array.isArray(raw.unlockedWeapons) ? raw.unlockedWeapons : [];
+  const weapons: WeaponId[] = [];
+  for (const value of rawWeapons) {
+    if (typeof value === "string" && CONTENT.weapons.has(value) && !weapons.includes(value as WeaponId)) {
+      weapons.push(value as WeaponId);
+    }
+  }
   for (const w of STARTING_WEAPONS) if (!weapons.includes(w)) weapons.push(w);
+
+  const rawUpgrades: Record<string, unknown> =
+    raw.upgrades && typeof raw.upgrades === "object" ? (raw.upgrades as Record<string, unknown>) : {};
+  const upgrades: Partial<Record<UpgradeId, number>> = {};
+  for (const def of CONTENT.upgrades.list()) {
+    const level = Math.min(def.maxLevel, nonNegativeInt(rawUpgrades[def.id]));
+    if (level > 0) upgrades[def.id] = level;
+  }
+
+  const arenaIndex = Math.min(CONTENT.arenaOrder.length, nonNegativeInt(raw.arenaIndex));
+  const totalTime = Number(raw.totalTimeSec);
   return {
     version: 1,
     hasProgress: Boolean(raw.hasProgress),
-    arenaIndex: Math.max(0, Math.floor(Number(raw.arenaIndex) || 0)),
+    arenaIndex,
     unlockedWeapons: weapons,
-    upgrades: raw.upgrades && typeof raw.upgrades === "object" ? { ...raw.upgrades } : {},
-    tokens: Math.max(0, Math.floor(Number(raw.tokens) || 0)),
-    totalKills: Math.max(0, Math.floor(Number(raw.totalKills) || 0)),
-    totalDeaths: Math.max(0, Math.floor(Number(raw.totalDeaths) || 0)),
-    totalGloryKills: Math.max(0, Math.floor(Number(raw.totalGloryKills) || 0)),
-    totalChainsawKills: Math.max(0, Math.floor(Number(raw.totalChainsawKills) || 0)),
-    totalTimeSec: Math.max(0, Number(raw.totalTimeSec) || 0),
+    upgrades,
+    tokens: nonNegativeInt(raw.tokens),
+    totalKills: nonNegativeInt(raw.totalKills),
+    totalDeaths: nonNegativeInt(raw.totalDeaths),
+    totalGloryKills: nonNegativeInt(raw.totalGloryKills),
+    totalChainsawKills: nonNegativeInt(raw.totalChainsawKills),
+    totalTimeSec: Number.isFinite(totalTime) ? Math.max(0, totalTime) : 0,
     completed: Boolean(raw.completed),
   };
 }
