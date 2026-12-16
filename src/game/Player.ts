@@ -128,7 +128,8 @@ export class Player {
     this.screenShakeEnabled = settings.screenShake;
     this.aspect = Math.max(0.5, aspect);
     const vFov = 2 * Math.atan(Math.tan((this.horizontalFov * DEG) / 2) / this.aspect);
-    this.baseFov = clamp(vFov, 56 * DEG, 82 * DEG);
+    // Allow the full 70–120° horizontal settings range on 16:9 (120° ≈ 94.5° vertical).
+    this.baseFov = clamp(vFov, 56 * DEG, 96 * DEG);
     this.camera.fov = this.baseFov * (1 + this.fovKick);
   }
 
