@@ -938,6 +938,27 @@ kbd {
   box-shadow: 0 0 8px rgba(160, 235, 80, 0.55);
 }
 
+.ability--punch {
+  opacity: 0.48;
+  border-bottom-color: rgba(255, 76, 44, 0.28);
+  transition: opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ability--punch.is-charged {
+  opacity: 1;
+  border-bottom-color: #ff4a2a;
+  box-shadow: 0 0 20px rgba(255, 50, 20, 0.32);
+}
+
+.ability--punch .pip i {
+  background: linear-gradient(90deg, #7e0c0c, #ff5a2a);
+  box-shadow: 0 0 8px rgba(255, 60, 30, 0.75);
+}
+
+.ability--punch.is-charged .ability__name {
+  color: #ffd9c8;
+}
+
 .ability__bar {
   width: 96px;
   height: 6px;
@@ -1437,6 +1458,39 @@ kbd {
   opacity: 0;
   background: radial-gradient(ellipse at center, transparent 28%, rgba(130, 4, 2, 0.78) 100%);
   transition: opacity 0.25s linear;
+}
+
+.hud__blood {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  will-change: opacity, transform;
+}
+
+.hud__blood.is-active {
+  animation: bloodSplash 1.4s ease-out forwards;
+}
+
+@keyframes bloodSplash {
+  0% {
+    opacity: 0;
+    transform: scale(1.035);
+  }
+  7% {
+    opacity: var(--blood-strength, 0.65);
+  }
+  55% {
+    opacity: calc(var(--blood-strength, 0.65) * 0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
 }
 
 .damage-dirs {
@@ -2919,6 +2973,13 @@ input[type="range"]:focus-visible {
   grid-column: 4;
   border-color: rgba(150, 220, 255, 0.6);
   color: #d9f3ff;
+}
+
+.tbtn--glory.is-punch {
+  border-color: rgba(255, 96, 52, 0.85);
+  color: #ffe0d4;
+  background: rgba(128, 18, 8, 0.62);
+  box-shadow: 0 0 16px rgba(255, 55, 25, 0.35);
 }
 
 .tbtn--saw {

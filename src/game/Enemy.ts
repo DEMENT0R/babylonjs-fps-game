@@ -1,6 +1,6 @@
-import { Color3, Scene, Vector3 } from "@babylonjs/core";
+import { Color3, Scene, TransformNode, Vector3 } from "@babylonjs/core";
 import type { AudioSystem } from "../core/Audio";
-import type { EffectsSystem } from "./Effects";
+import type { EffectsSystem, GoreLimbPart } from "./Effects";
 import type { Player } from "./Player";
 import type { ProjectileSystem } from "./Projectiles";
 import type { EnemyAttackDef, EnemyDef, EnemyId, HitInfo, WeakPointDef } from "./types";
@@ -39,6 +39,12 @@ export interface WeakPointRuntime {
   maxHp: number;
 }
 
+export interface DetachedLimb {
+  part: GoreLimbPart;
+  position: Vector3;
+  size: number;
+}
+
 const STAGGER_DURATION = 5.2;
 const SPAWN_DURATION = 0.42;
 const CHASE_TURN_RATE = 7.5;
@@ -66,6 +72,10 @@ export class Enemy {
   readonly bodyRadius: number;
   readonly maxHp: number;
   readonly weakPoints: WeakPointRuntime[];
+  readonly bloodColor: string;
+  /** Weak point and raw damage of the lethal hit, used for headshots and overkill gore. */
+  deathWeakPoint: string | null = null;
+  deathDamage = 0;
 
   hp: number;
   yaw = 0;
@@ -112,6 +122,7 @@ export class Enemy {
     this.hp = def.health;
     this.radius = def.radius;
     this.bodyRadius = Math.max(0.5, def.radius * 1.15);
+    this.bloodColor = def.bloodColor ?? "#a8201a";
     this.model = createEnemyModel(scene, def);
     this.pos.set(spawn.x, def.flying ? spawn.hoverHeight ?? FLYING_HOVER_DEFAULT : 0, spawn.z);
     this.baseHover = this.pos.y;
@@ -182,6 +193,8 @@ export class Enemy {
 
     if (this.hp <= 0) {
       const reason: DeathReason = info.source === "burn" ? "burn" : "damage";
+      this.deathWeakPoint = info.weakPointId ?? null;
+      this.deathDamage = damage;
       this.die(reason);
       return;
     }
@@ -201,12 +214,45 @@ export class Enemy {
   }
 
   /** Instantly kills a staggered/any enemy (used by Glory Kill and Chainsaw). */
-  kill(reason: DeathReason, fx: EnemyFx): void {
+  kill(reason: DeathReason, _fx: EnemyFx): void {
     if (!this.alive) return;
-    if (reason === "glory" && !this.def.boss) {
-      fx.effects.blood(this.center(), this.def.color, 26, 1.25);
-    }
+    this.deathWeakPoint = null;
+    this.deathDamage = 0;
     this.die(reason);
+  }
+
+  /** Hides a body part on the model and returns its world position for a flying gib. */
+  detachLimb(part: GoreLimbPart): DetachedLimb | null {
+    let node: TransformNode | null = null;
+    switch (part) {
+      case "head":
+        node = this.model.head;
+        break;
+      case "jaw":
+        node = this.model.jaw;
+        break;
+      case "armL":
+        node = this.model.armL;
+        break;
+      case "armR":
+        node = this.model.armR;
+        break;
+      case "legL":
+        node = this.model.legL;
+        break;
+      case "legR":
+        node = this.model.legR;
+        break;
+    }
+    if (!node || !node.isEnabled()) return null;
+    const root = this.model.root;
+    root.computeWorldMatrix(true);
+    node.computeWorldMatrix(true);
+    const position = node.getAbsolutePosition().clone();
+    const unit = Math.max(0.8, this.def.height / 2);
+    const factor = part === "head" ? 0.43 : part === "jaw" ? 0.34 : part.startsWith("leg") ? 0.52 : 0.4;
+    node.setEnabled(false);
+    return { part, position, size: factor * unit };
   }
 
   private destroyWeakPoint(wp: WeakPointRuntime, fx: EnemyFx): void {
@@ -215,8 +261,23 @@ export class Enemy {
     const meshes = this.model.weakMeshes[wp.def.id];
     if (meshes) for (const mesh of meshes) mesh.setEnabled(false);
     const point = this.worldWeakPoint(wp);
+    const unit = Math.max(0.8, this.def.height / 2);
     fx.effects.sparks(point, "#ffb24a", 20, 1.4);
     fx.effects.explosion(point, 1.5, "#ff8a2a", "fire");
+    fx.effects.blood(point, this.bloodColor, wp.def.breaksCannon ? 22 : 12, Math.max(0.8, unit * 0.9));
+    fx.effects.gibBurst(point, this.bloodColor, {
+      count: wp.def.breaksCannon ? 5 : 2,
+      bones: 2,
+      armor: wp.def.breaksCannon ? 3 : 0,
+      scale: unit * 0.72,
+      power: 0.95,
+      direction: new Vector3(point.x - this.pos.x, 0.25, point.z - this.pos.z),
+    });
+    fx.effects.bloodDecal(
+      new Vector3(this.pos.x + (Math.random() - 0.5) * unit, 0.012, this.pos.z + (Math.random() - 0.5) * unit),
+      this.bloodColor,
+      0.7 + unit * 0.55,
+    );
     fx.audio.playSfx("hitWeak", { volume: 0.9, rate: 0.7 });
     if (wp.def.breaksCannon) {
       const breakable = this.weakPoints.filter((entry) => entry.def.breaksCannon);

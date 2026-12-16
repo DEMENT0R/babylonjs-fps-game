@@ -76,6 +76,8 @@ export class Player {
   chainsawFuel = 1;
   flameCooldown = 0;
   flameCooldownMax = BASE_FLAME_COOLDOWN;
+  /** Blood Punch charge (0/1); gained from Glory Kills and Chainsaw executions. */
+  bloodPunch = 0;
 
   recoilPitch = 0;
   recoilYaw = 0;
@@ -175,6 +177,7 @@ export class Player {
     this.deathTilt = 0;
     this.landDip = 0;
     this.flameCooldown = 0;
+    this.bloodPunch = 0;
     this.bobPhase = 0;
     this.bobStrength = 0;
     this.strafeRoll = 0;
@@ -198,6 +201,7 @@ export class Player {
     this.armor = 25;
     this.chainsawFuel = 1;
     this.health = this.maxHealth;
+    this.bloodPunch = 0;
     this.dead = false;
   }
 

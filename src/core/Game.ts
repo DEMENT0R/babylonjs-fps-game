@@ -365,7 +365,7 @@ export class Game {
         if (this.state !== "playing") return;
         const text = shouldUseTouchControls(this.settings.value)
           ? "Стик — движение · свайп справа — обзор · GLORY добивает оглушённых"
-          : "F — Glory Kill · C — бензопила · G — огнемёт · Q — колесо оружия";
+          : "F — Glory Kill / Кровавый удар · C — бензопила · G — огнемёт · Q — колесо оружия";
         this.bus.emit("toast", { text, tone: "info" });
       }, 5200);
     }

@@ -42,6 +42,8 @@ export class TouchControls {
   private visible = false;
   private readonly stick: HTMLElement;
   private readonly knob: HTMLElement;
+  private readonly gloryButton: HTMLButtonElement | null;
+  private gloryMode: "glory" | "punch" = "glory";
 
   constructor(host: HTMLElement, input: InputManager, onPause: () => void) {
     this.input = input;
@@ -74,6 +76,7 @@ export class TouchControls {
     this.root = root;
     this.stick = root.querySelector<HTMLElement>("#touch-stick")!;
     this.knob = root.querySelector<HTMLElement>("#touch-knob")!;
+    this.gloryButton = root.querySelector<HTMLButtonElement>(".tbtn--glory");
 
     const look = root.querySelector<HTMLElement>(".touch__look")!;
     look.addEventListener("pointerdown", this.onLookDown);
@@ -95,6 +98,17 @@ export class TouchControls {
     this.root.classList.toggle("touch--visible", visible);
     this.root.setAttribute("aria-hidden", visible ? "false" : "true");
     if (!visible) this.releaseAll();
+  }
+
+  /** GLORY button doubles as BLOOD PUNCH when a charge is ready and no demon is staggered nearby. */
+  setGloryMode(gloryAvailable: boolean, punchReady: boolean): void {
+    const mode = gloryAvailable ? "glory" : punchReady ? "punch" : "glory";
+    if (mode === this.gloryMode) return;
+    this.gloryMode = mode;
+    const button = this.gloryButton;
+    if (!button) return;
+    button.textContent = mode === "punch" ? "УДАР" : "GLORY";
+    button.classList.toggle("is-punch", mode === "punch");
   }
 
   dispose(): void {

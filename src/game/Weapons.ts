@@ -469,6 +469,7 @@ export class WeaponSystem {
     let nestKilled = false;
     let firstImpactPoint: Vector3 | null = null;
     let firstImpactKind: "metal" | "flesh" = "metal";
+    let firstFleshColor: string | null = null;
     const fx = { effects: this.effects, audio: this.audio };
 
     for (let i = 0; i < options.pellets; i++) {
@@ -495,6 +496,7 @@ export class WeaponSystem {
         if (!firstImpactPoint) {
           firstImpactPoint = hit.point;
           firstImpactKind = "flesh";
+          firstFleshColor = hit.enemy.bloodColor;
         }
       } else if (hit.type === "nest" && hit.nest) {
         const damage = options.damage * this.player.loadout.damageMultiplier;
@@ -505,6 +507,7 @@ export class WeaponSystem {
         if (!firstImpactPoint) {
           firstImpactPoint = hit.point;
           firstImpactKind = "flesh";
+          firstFleshColor = "#ff4a44";
         }
       } else if (!firstImpactPoint) {
         firstImpactPoint = hit.point;
@@ -516,7 +519,7 @@ export class WeaponSystem {
       this.bus.emit("hitmarker", { weak: weakAny, kill: killAny || nestKilled });
     }
     if (firstImpactPoint) {
-      if (firstImpactKind === "flesh") this.effects.impact(firstImpactPoint, "#c8281c", "flesh");
+      if (firstImpactKind === "flesh") this.effects.impact(firstImpactPoint, firstFleshColor ?? "#b0241b", "flesh");
       else this.effects.impact(firstImpactPoint, options.color, "metal");
     }
   }

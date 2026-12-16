@@ -161,6 +161,8 @@ export interface EnemyDef {
   weakPoints: WeakPointDef[];
   drops: EnemyDropDef[];
   color: string;
+  /** Blood/decal tint; defaults to a dark red if omitted. */
+  bloodColor?: string;
   boss?: boolean;
   summonAt?: number[];
   summons?: { enemy: EnemyId; count: number }[];
@@ -305,6 +307,7 @@ export type GameEventMap = {
   feed: { text: string; tone?: FeedTone; points?: number };
   hitmarker: { weak: boolean; kill: boolean };
   damageTaken: { angle: number; amount: number };
+  goreSplash: { strength: number };
   bossChanged: { name: string; hp: number; max: number } | null;
   combo: { count: number; score: number };
   arenaCleared: { arenaId: string };

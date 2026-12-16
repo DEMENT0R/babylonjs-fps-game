@@ -88,6 +88,12 @@ export function createContent(): ContentIndex {
         slots.add(weapon.slot);
         if (!AMMO_DEFS[weapon.ammoType]) throw new Error(`content: weapon "${weapon.id}" has unknown ammo`);
       }
+      for (const enemy of enemies.list()) {
+        if (enemy.bloodColor && !/^#[0-9a-fA-F]{6}$/.test(enemy.bloodColor)) {
+          throw new Error(`content: enemy "${enemy.id}" has invalid bloodColor "${enemy.bloodColor}"`);
+        }
+        for (const drop of enemy.drops) items.get(drop.item);
+      }
       for (const arena of arenaOrder) {
         const mission = missions.get(arena.missionId);
         if (!mission.arenas.some((entry) => entry.id === arena.id)) {

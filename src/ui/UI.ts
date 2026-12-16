@@ -66,6 +66,10 @@ const WORLD_CODEX: { title: string; text: string }[] = [
     text: "Доведите демона до низкого здоровья, чтобы он оглушился и подсветился синим. Подойдите вплотную и нажмите F (X на геймпаде, GLORY на тачскрине): мгновенное добивание даёт неуязвимость, лечение и выпавшие аптечки.",
   },
   {
+    title: "Кровавый удар",
+    text: "Заряжается каждым Glory Kill и казнью бензопилой. Когда заряд готов, нажмите F (X на геймпаде, УДАР на тачскрине) вне цели для добивания: короткий взрывной удар вперёд наносит тяжёлый урон и разрывает демонов в кровавое месиво. Заряд тратится при применении.",
+  },
+  {
     title: "Бензопила",
     text: "Мгновенно убивает демона перед вами, тратя 1–3 единицы топлива в зависимости от размера цели, и выбрасывает боеприпасы. Топливо пополняется канистрами. Боссов бензопилой не убить.",
   },
@@ -100,6 +104,63 @@ function formatTime(seconds: number): string {
   const minutes = Math.floor(total / 60);
   const secs = total % 60;
   return `${minutes}:${secs.toString().padStart(2, "0")}`;
+}
+
+function makeBloodOverlayImage(): string {
+  let seed = 0x51a7c3;
+  const rand = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const width = 1600;
+  const height = 900;
+  const parts: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const side = i % 4;
+    const depth = Math.pow(rand(), 2) * 185;
+    let x = 0;
+    let y = 0;
+    if (side === 0) {
+      x = depth - 24;
+      y = rand() * height;
+    } else if (side === 1) {
+      x = width - depth + 24;
+      y = rand() * height;
+    } else if (side === 2) {
+      x = rand() * width;
+      y = depth - 24;
+    } else {
+      x = rand() * width;
+      y = height - depth + 24;
+    }
+    const radius = 7 + rand() * 27;
+    const red = Math.round(108 + rand() * 44);
+    const green = Math.round(3 + rand() * 10);
+    const blue = Math.round(3 + rand() * 8);
+    const fill = `rgb(${red},${green},${blue})`;
+    // Irregular splat: a handful of overlapping small lobes plus tiny satellites.
+    const lobes = 4 + Math.floor(rand() * 4);
+    for (let l = 0; l < lobes; l++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = rand() * radius * 1.25;
+      const rx = radius * (0.45 + rand() * 0.7);
+      const ry = rx * (0.55 + rand() * 0.65);
+      parts.push(
+        `<ellipse cx="${(x + Math.cos(ang) * dist).toFixed(0)}" cy="${(y + Math.sin(ang) * dist).toFixed(0)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${fill}" opacity="${(0.52 + rand() * 0.34).toFixed(2)}"/>`,
+      );
+    }
+    const drips = 2 + Math.floor(rand() * 3);
+    for (let d = 0; d < drips; d++) {
+      const dx = x + (rand() - 0.5) * radius * 3.1;
+      const dy = y + (rand() - 0.5) * radius * 2.7;
+      const dr = 1.4 + rand() * 4.2;
+      parts.push(
+        `<ellipse cx="${dx.toFixed(1)}" cy="${dy.toFixed(1)}" rx="${dr.toFixed(1)}" ry="${(dr * (1.2 + rand() * 1.8)).toFixed(1)}" fill="${fill}" opacity="${(0.4 + rand() * 0.32).toFixed(2)}"/>`,
+      );
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${parts.join("")}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
 function formatSetting(key: keyof GameSettings, value: number): string {
@@ -189,10 +250,12 @@ export class UI {
   private subtitleCurrent: SubtitleEntry | null = null;
 
   private hitmarkerTimer: number | null = null;
+  private bloodTimer: number | null = null;
   private readonly cachedText = new WeakMap<HTMLElement, string>();
   private lastDashKey = "";
   private lastSawKey = "";
   private lastFlameKey = "";
+  private lastPunchKey = "";
   private lastPrompt = "";
   private lastComboKey = "";
   private lastBossKey = "";
@@ -221,6 +284,7 @@ export class UI {
   private readonly hudArmorFill: HTMLElement;
   private readonly hudLowHealth: HTMLElement;
   private readonly hudDamage: HTMLElement;
+  private readonly hudBlood: HTMLElement;
   private readonly hudTokens: HTMLElement;
   private readonly hudFps: HTMLElement;
   private readonly hudScore: HTMLElement;
@@ -282,6 +346,8 @@ export class UI {
     this.hudArmorFill = this.el("hud-armor-fill");
     this.hudLowHealth = this.el("hud-low-health");
     this.hudDamage = this.el("hud-damage");
+    this.hudBlood = this.el("hud-blood");
+    this.hudBlood.style.backgroundImage = makeBloodOverlayImage();
     this.hudTokens = this.el("hud-tokens");
     this.hudFps = this.el("hud-fps");
     this.hudScore = this.el("hud-score");
@@ -386,6 +452,11 @@ export class UI {
             <span class="ability__name">ОГНЕМЁТ</span>
             <div class="ability__bar"><i id="hud-flame-fill"></i></div>
           </div>
+          <div class="ability ability--punch" id="ability-punch">
+            <span class="ability__key">F</span>
+            <span class="ability__name">УДАР</span>
+            <div class="pips"><span class="pip"><i id="hud-punch-fill" style="width: 0%"></i></span></div>
+          </div>
         </div>
 
         <div class="hud__prompt" id="hud-prompt"></div>
@@ -426,6 +497,7 @@ export class UI {
 
         <div class="hud__damage" id="hud-damage"></div>
         <div class="hud__low-health" id="hud-low-health"></div>
+        <div class="hud__blood" id="hud-blood"></div>
         <div class="damage-dirs" id="damage-dirs"></div>
 
         <div class="hud__feed" id="hud-feed"></div>
@@ -624,6 +696,7 @@ export class UI {
     bus.on("subtitle", ({ speaker, text, duration }) => this.pushSubtitle(speaker, text, duration ?? 5.2));
     bus.on("hitmarker", ({ weak, kill }) => this.flashHitmarker(weak, kill));
     bus.on("damageTaken", ({ angle, amount }) => this.onDamageTaken(angle, amount));
+    bus.on("goreSplash", ({ strength }) => this.flashScreenBlood(strength));
     bus.on("bossChanged", (info) => this.setBoss(info));
     bus.on("objectiveChanged", ({ title, detail }) => this.setObjective(title, detail));
     bus.on("weaponChanged", () => {
@@ -909,6 +982,11 @@ export class UI {
     this.hudCombo.classList.remove("hud__combo--show");
     this.lastComboKey = "";
     this.hudDamage.classList.remove("is-active");
+    this.hudBlood.classList.remove("is-active");
+    if (this.bloodTimer !== null) {
+      window.clearTimeout(this.bloodTimer);
+      this.bloodTimer = null;
+    }
     this.hudHitmarker.className = "hitmarker";
     this.hudPointerHint.classList.remove("pointer-hint--show");
     this.hudFps.textContent = "";
@@ -919,6 +997,8 @@ export class UI {
     this.lastDashKey = "";
     this.lastSawKey = "";
     this.lastFlameKey = "";
+    this.lastPunchKey = "";
+    this.touch.setGloryMode(false, false);
   }
 
   private resetHudCache(): void {
@@ -1383,6 +1463,7 @@ export class UI {
       ["Прыжок / двойной", "Space", "A", "ПРЫЖОК"],
       ["Рывок (2 заряда)", "Shift", "RB", "РЫВОК"],
       ["Glory Kill", "F", "X", "GLORY"],
+      ["Кровавый удар (заряд)", "F без цели Glory", "X без цели Glory", "GLORY / УДАР"],
       ["Взаимодействие", "E", "X", "GLORY"],
       ["Бензопила", "C", "B", "ПИЛА"],
       ["Огнемёт", "G", "LB", "ОГНЁМ"],
@@ -1404,7 +1485,8 @@ export class UI {
             </table>
           </div>
           <div class="controls-notes">
-            <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели и поджигает. Огнемёт роняет броню, бензопила — патроны. Glory Kill лечит и даёт неуязвимость.</p></div>
+            <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели и поджигает. Огнемёт роняет броню, бензопила — патроны. Glory Kill лечит и даёт неуязвимость и заряд Кровавого удара.</p></div>
+            <div><h4>Кровавый удар</h4><p>Glory Kill и казнь бензопилой заряжают Кровавый удар. Когда заряд готов, F / X / УДАР без цели добивания выпускает взрывной удар вперёд: тяжёлый урон по демонам перед вами и гора кровавых кусков. Заряд тратится при ударе.</p></div>
             <div><h4>Мобильность</h4><p>Рывок с двумя зарядами даёт короткую неуязвимость, двойной прыжок и мантл помогают забираться на укрытия. Колесо оружия замедляет время.</p></div>
             <div><h4>Геймпад</h4><p>Подключите контроллер и нажмите любую кнопку. Поддерживаются вибрация и горячее подключение. Чувствительность и инверсия оси Y — в настройках.</p></div>
             <div><h4>Интерфейс с геймпада</h4><p>D-pad или левый стик — переход по пунктам, A — выбрать/переключить, B — назад, LB/RB — вкладки настроек и кодекса. В настройках D-pad влево/вправо меняет значение слайдера, списка или переключателя. Start — пауза и возобновление.</p></div>
@@ -1473,11 +1555,25 @@ export class UI {
     }, kill ? 260 : 150);
   }
 
+  private flashScreenBlood(strength: number): void {
+    const overlay = this.hudBlood;
+    overlay.style.setProperty("--blood-strength", Math.max(0.18, Math.min(1, strength)).toFixed(2));
+    overlay.classList.remove("is-active");
+    void overlay.offsetWidth;
+    overlay.classList.add("is-active");
+    if (this.bloodTimer !== null) window.clearTimeout(this.bloodTimer);
+    this.bloodTimer = window.setTimeout(() => {
+      overlay.classList.remove("is-active");
+      this.bloodTimer = null;
+    }, 1400);
+  }
+
   private onDamageTaken(angle: number, amount: number): void {
     const flash = this.hudDamage;
     flash.classList.remove("is-active");
     void flash.offsetWidth;
     flash.classList.add("is-active");
+    this.flashScreenBlood(Math.min(0.45, 0.18 + amount / 130));
     const arrow = document.createElement("div");
     arrow.className = "damage-arrow";
     arrow.style.transform = `rotate(${angle}rad)`;
@@ -1705,12 +1801,20 @@ export class UI {
       this.hudFlameFill.style.width = `${flameFrac * 100}%`;
       this.hudFlameFill.parentElement?.classList.toggle("is-ready", flameFrac >= 1);
     }
+    const punchKey = player.bloodPunch > 0 ? "1" : "0";
+    if (punchKey !== this.lastPunchKey) {
+      this.lastPunchKey = punchKey;
+      this.el("ability-punch").classList.toggle("is-charged", player.bloodPunch > 0);
+      this.el("hud-punch-fill").style.width = player.bloodPunch > 0 ? "100%" : "0%";
+    }
   }
 
   private updatePromptAndCombo(): void {
     const game = this.game;
     const enc = game.encounter;
     let prompt = "";
+    let gloryAvailable = false;
+    let punchReady = false;
     if (game.world && enc.state === "active") {
       const prompts = game.abilities.prompts(game.player, {
         world: game.world,
@@ -1718,11 +1822,15 @@ export class UI {
         nest: enc.nest,
         npc: enc.npc,
       });
+      gloryAvailable = prompts.glory;
+      punchReady = prompts.bloodPunch;
       const parts: string[] = [];
       if (prompts.glory) parts.push(this.touchActive ? "GLORY KILL" : "F · GLORY KILL");
+      if (prompts.bloodPunch) parts.push(this.touchActive ? "УДАР" : "F · КРОВАВЫЙ УДАР");
       if (prompts.interactLabel) parts.push(this.touchActive ? prompts.interactLabel : `E · ${prompts.interactLabel}`);
       prompt = parts.join("   ·   ");
     }
+    this.touch.setGloryMode(gloryAvailable, punchReady);
     if (prompt !== this.lastPrompt) {
       this.lastPrompt = prompt;
       this.setText(this.hudPrompt, prompt);

@@ -2,8 +2,15 @@ import { Vector3, type Scene } from "@babylonjs/core";
 import type { AudioSystem } from "../core/Audio";
 import type { EventBus } from "../core/EventBus";
 import { CONTENT } from "./content";
-import { Enemy, type DeathReason, type EnemyCallbacks, type EnemyUpdateContext, type WeakPointRuntime } from "./Enemy";
-import type { EffectsSystem } from "./Effects";
+import {
+  Enemy,
+  type DeathReason,
+  type DetachedLimb,
+  type EnemyCallbacks,
+  type EnemyUpdateContext,
+  type WeakPointRuntime,
+} from "./Enemy";
+import type { EffectsSystem, GoreLimbPart } from "./Effects";
 import { GoreNest } from "./GoreNest";
 import { BASE_BURN_DPS } from "./loadout";
 import type { LootSystem } from "./Loot";
@@ -464,15 +471,14 @@ export class EncounterSystem {
     if (enemy.def.boss) {
       this.effects.explosion(center, 7, "#ff5a1f", "fire");
       this.effects.ringPulse(enemy.pos, 8, "#ff5a1f", 0.8, 0.08);
-      this.effects.blood(center, "#ff4a2a", 46, 2.1);
       this.effects.addShake(0.9);
       this.audio.playSfx("bossDie", { volume: 1 });
       this.bus.emit("bossChanged", null);
     } else {
-      this.effects.blood(center, "#b51c1c", 14 + Math.round(dropCountScale * 10), 1 + enemy.def.radius * 0.35);
       this.effects.sparks(center, enemy.def.color, 8, 1);
       this.audio.playSfx("kill", { volume: heavy ? 0.55 : 0.36, rate: heavy ? 0.72 : 1.08 });
     }
+    this.handleGore(enemy, reason, center, heavy);
 
     let tone: FeedTone = "info";
     let label = `${enemy.def.name} уничтожен`;
@@ -507,6 +513,175 @@ export class EncounterSystem {
         this.spawnDropAt(entry.item, center.x, center.y, center.z, count);
       }
     }
+  }
+
+  /** Doom Eternal-style gore: blood color, gibs, dismemberment, pools and screen splatter. */
+  private handleGore(enemy: Enemy, reason: DeathReason, center: Vector3, heavy: boolean): void {
+    const effects = this.effects;
+    const blood = enemy.bloodColor;
+    const unit = Math.max(0.8, enemy.def.height / 2);
+    const direction = new Vector3(enemy.pos.x - this.player.pos.x, 0.14, enemy.pos.z - this.player.pos.z);
+    if (direction.lengthSquared() < 1e-4) direction.set(0, 0.14, 1);
+    direction.normalize();
+    const detached: DetachedLimb[] = [];
+    const sever = (part: GoreLimbPart): boolean => {
+      const limb = enemy.detachLimb(part);
+      if (!limb) return false;
+      detached.push(limb);
+      return true;
+    };
+    const boss = Boolean(enemy.def.boss);
+    let pools = 1;
+    let splats = 2;
+
+    if (boss) {
+      effects.blood(center, blood, 70, 2.2);
+      effects.gibBurst(center, blood, {
+        count: 20,
+        bones: 7,
+        armor: 10,
+        scale: unit * 0.72,
+        power: 1.25,
+        direction,
+      });
+      pools = 2;
+      splats = 6;
+    } else if (reason === "glory") {
+      const jawOnly = enemy.def.id === "cacodemon";
+      sever(jawOnly ? "jaw" : "head");
+      const firstArm: GoreLimbPart = Math.random() < 0.5 ? "armL" : "armR";
+      sever(firstArm);
+      if (Math.random() < 0.55 || heavy) sever(firstArm === "armL" ? "armR" : "armL");
+      if (!jawOnly && heavy && Math.random() < 0.35) sever(Math.random() < 0.5 ? "legL" : "legR");
+      effects.blood(center, blood, 34 + Math.round(unit * 10), 1.35 + unit * 0.28);
+      effects.gibBurst(center, blood, {
+        count: 9 + Math.round(unit * 3),
+        bones: 3,
+        armor: heavy ? 4 : 2,
+        scale: unit * 0.92,
+        power: 1.18,
+        direction,
+      });
+      pools = 2;
+      splats = 4;
+    } else if (reason === "chainsaw") {
+      // Waist-level bisection: legs come off ground demons; flyers lose their jaw and tentacles.
+      let cut = sever("legL");
+      if (cut) sever("legR");
+      if (!cut) {
+        if (sever("armL")) cut = true;
+        sever("armR");
+        if (sever("jaw")) cut = true;
+      }
+      if (heavy) sever(Math.random() < 0.5 ? "armL" : "armR");
+      effects.blood(center, blood, 46 + Math.round(unit * 12), 1.5 + unit * 0.24);
+      effects.gibBurst(center, blood, {
+        count: 12 + Math.round(unit * 4),
+        bones: 4,
+        armor: heavy ? 4 : 2,
+        scale: unit * 1.06,
+        power: 1.15,
+        direction,
+      });
+      pools = 2;
+      splats = 5;
+    } else if (reason === "burn") {
+      effects.blood(center, blood, 10, 0.9 * unit);
+      effects.gibBurst(center, blood, {
+        count: 3,
+        bones: 1,
+        armor: 0,
+        scale: unit * 0.8,
+        power: 0.65,
+        direction,
+      });
+      splats = 1;
+    } else {
+      let detachedWeak = false;
+      if (enemy.deathWeakPoint === "head") detachedWeak = sever("head");
+      else if (enemy.deathWeakPoint === "eye") detachedWeak = sever("jaw");
+      else if (enemy.deathWeakPoint === "cannonL") detachedWeak = sever("armL");
+      else if (enemy.deathWeakPoint === "cannonR") detachedWeak = sever("armR");
+      if (!detachedWeak && enemy.deathDamage >= enemy.maxHp * 0.72) {
+        if (enemy.model.head) detachedWeak = sever("head");
+        else if (enemy.model.jaw && Math.random() < 0.7) detachedWeak = sever("jaw");
+        if (!detachedWeak && heavy) detachedWeak = sever(Math.random() < 0.5 ? "armL" : "armR");
+      } else if (!detachedWeak && Math.random() < 0.18 && enemy.model.head) {
+        detachedWeak = sever("head");
+      }
+      if (detachedWeak && heavy && Math.random() < 0.6) sever(Math.random() < 0.5 ? "armL" : "armR");
+      effects.blood(center, blood, 18 + Math.round(unit * 8) + (detachedWeak ? 10 : 0), 1.12 + unit * 0.22);
+      effects.gibBurst(center, blood, {
+        count: 5 + Math.round(unit * 2) + (detachedWeak ? 3 : 0),
+        bones: detachedWeak ? 3 : 1,
+        armor: heavy ? 4 : 0,
+        scale: unit * 0.86,
+        power: detachedWeak ? 1.05 : 0.88,
+        direction,
+      });
+      splats = detachedWeak ? 3 : 2;
+    }
+
+    for (const limb of detached) effects.gibLimb(limb.position, limb.part, blood, limb.size, direction);
+
+    // Back-spatter on whatever wall or obstacle sits behind the victim.
+    const sprayDir = direction.clone();
+    sprayDir.y = 0.1;
+    sprayDir.normalize();
+    const wallHit = this.world?.raycast(center, sprayDir, 10.5);
+    if (wallHit) {
+      const normal = new Vector3(-sprayDir.x, 0, -sprayDir.z);
+      if (normal.lengthSquared() < 0.05) normal.set(0, 1, 0);
+      normal.normalize();
+      effects.bloodDecal(
+        new Vector3(wallHit.x, Math.max(0.08, wallHit.y), wallHit.z),
+        blood,
+        Math.min(2.4, 0.9 + enemy.radius * 1.35 + Math.random() * 0.35),
+        normal,
+      );
+      if (Math.random() < 0.7) {
+        const side = new Vector3(-sprayDir.z, 0, sprayDir.x).scale((Math.random() - 0.5) * 1.4);
+        effects.bloodDecal(
+          new Vector3(wallHit.x + side.x, Math.max(0.08, wallHit.y + (Math.random() - 0.5) * 0.7), wallHit.z + side.z),
+          blood,
+          0.55 + Math.random() * 0.55,
+          normal,
+        );
+      }
+    }
+
+    const baseY = 0.012;
+    for (let i = 0; i < pools; i++) {
+      const ox = (Math.random() - 0.5) * enemy.radius * (i === 0 ? 0.3 : 1.1);
+      const oz = (Math.random() - 0.5) * enemy.radius * (i === 0 ? 0.3 : 1.1);
+      effects.bloodDecal(
+        new Vector3(enemy.pos.x + ox, baseY, enemy.pos.z + oz),
+        blood,
+        (i === 0 ? 1.45 : 0.95) + enemy.radius * (i === 0 ? 1.1 : 0.6),
+      );
+    }
+    for (let i = 0; i < splats; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = (0.5 + Math.random() * 1.5) * Math.max(0.8, enemy.radius * 1.6 + 0.7);
+      effects.bloodDecal(
+        new Vector3(enemy.pos.x + Math.cos(angle) * dist, baseY + 0.002, enemy.pos.z + Math.sin(angle) * dist),
+        blood,
+        0.42 + Math.random() * 0.65,
+      );
+    }
+
+    const distToPlayer = Math.hypot(enemy.pos.x - this.player.pos.x, enemy.pos.z - this.player.pos.z);
+    const strength =
+      reason === "glory"
+        ? 0.62
+        : reason === "chainsaw"
+          ? 0.7
+          : boss
+            ? 0.48
+            : distToPlayer < 4.2 + enemy.radius
+              ? 0.32
+              : 0;
+    if (strength > 0) this.bus.emit("goreSplash", { strength });
   }
 
   private spawnDropAt(item: ItemId, x: number, y: number, z: number, count: number): void {

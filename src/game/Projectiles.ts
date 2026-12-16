@@ -254,6 +254,7 @@ export class ProjectileSystem {
     if (hasSplash) {
       const splash = this.applySplash(point, p, ctx);
       killed = killed || splash.killedAny;
+      if (hitKind === "enemy" && enemyHit) this.effects.impact(point, enemyHit.bloodColor, "flesh");
       this.effects.explosion(point, p.splashRadius ?? 3, p.color, ROCKET_STYLES.includes(p.style) ? "rocket" : "fire");
       this.playExplosionSound(point, p.style, ctx.player);
       if (splash.hitAny || directHit) {
@@ -263,8 +264,8 @@ export class ProjectileSystem {
     }
 
     if (directHit) {
-      if (hitKind === "enemy") {
-        this.effects.impact(point, p.color, "flesh");
+      if (hitKind === "enemy" && enemyHit) {
+        this.effects.impact(point, enemyHit.bloodColor, "flesh");
         this.audio.playSfx("hit", { volume: 0.4, rate: p.style === "plasma" ? 1.3 : 1 });
       }
       ctx.onPlayerHitFeedback?.({ weak: weakHit, weakPointLabel, kill: killed });

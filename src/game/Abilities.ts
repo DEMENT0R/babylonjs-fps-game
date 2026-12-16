@@ -20,6 +20,7 @@ export interface AbilityContext {
 
 export interface AbilityPrompts {
   glory: boolean;
+  bloodPunch: boolean;
   interactLabel: string | null;
 }
 
@@ -28,7 +29,8 @@ const FLAME_RANGE = 8.8;
 const FLAME_CONE_COS = Math.cos(33 * DEG);
 
 /**
- * Non-weapon Slayer abilities: Glory Kills, Chainsaw, Flame Belch and friendly interactions.
+ * Non-weapon Slayer abilities: Glory Kills (which charge Blood Punch), the charged
+ * Blood Punch blast, Chainsaw, Flame Belch and friendly interactions.
  * All target queries are shared with the HUD so prompts always match what a press will do.
  */
 export class AbilitySystem {
@@ -37,6 +39,7 @@ export class AbilitySystem {
   private gloryCooldown = 0;
   private chainsawCooldown = 0;
   private interactCooldown = 0;
+  private punchCooldown = 0;
 
   constructor(
     private readonly effects: EffectsSystem,
@@ -48,6 +51,7 @@ export class AbilitySystem {
     this.gloryCooldown = Math.max(0, this.gloryCooldown - dt);
     this.chainsawCooldown = Math.max(0, this.chainsawCooldown - dt);
     this.interactCooldown = Math.max(0, this.interactCooldown - dt);
+    this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     if (player.dead) return;
 
     if (frame.gloryPressed) this.tryGlory(player, ctx);
@@ -59,8 +63,10 @@ export class AbilitySystem {
   prompts(player: Player, ctx: AbilityContext): AbilityPrompts {
     const interactLabel =
       ctx.npc && ctx.npc.distanceTo(player.pos.x, player.pos.z) <= 3.5 ? ctx.npc.def.interactionLabel : null;
+    const glory = this.findGloryTarget(player, ctx) !== null;
     return {
-      glory: this.findGloryTarget(player, ctx) !== null,
+      glory,
+      bloodPunch: !glory && player.bloodPunch > 0,
       interactLabel,
     };
   }
@@ -98,7 +104,10 @@ export class AbilitySystem {
   private tryGlory(player: Player, ctx: AbilityContext): void {
     if (this.gloryCooldown > 0) return;
     const target = this.findGloryTarget(player, ctx);
-    if (!target) return;
+    if (!target) {
+      if (player.bloodPunch > 0) this.tryBloodPunch(player, ctx);
+      return;
+    }
     this.gloryCooldown = 0.65;
     const center = target.center();
     const before = target.alive;
@@ -116,7 +125,76 @@ export class AbilitySystem {
     this.rumble?.(0.8, 0.65, 190);
 
     target.kill("glory", fx);
+    player.bloodPunch = 1;
     this.bus.emit("hitmarker", { weak: false, kill: before && !target.alive });
+  }
+
+  // -------------------------------------------------------------------------
+  // Blood Punch
+  // -------------------------------------------------------------------------
+
+  /** Short-range explosive punch fueled by Glory Kills and Chainsaw kills. */
+  private tryBloodPunch(player: Player, ctx: AbilityContext): void {
+    if (player.bloodPunch <= 0 || this.punchCooldown > 0) return;
+    player.bloodPunch = 0;
+    this.punchCooldown = 0.65;
+    this.gloryCooldown = Math.max(this.gloryCooldown, 0.28);
+
+    const fx = { effects: this.effects, audio: this.audio };
+    const forward = player.forwardXZ();
+    const eyes = player.eyePosition();
+    const center = new Vector3(player.pos.x + forward.x * 2.0, player.pos.y + 1.12, player.pos.z + forward.z * 2.0);
+    player.grantInvulnerability(0.44);
+    player.kickFov(0.12);
+    this.effects.addShake(0.72);
+    this.audio.playSfx("glory", { volume: 0.98, rate: 0.68 });
+    this.audio.playSfx("hitWeak", { volume: 0.62, rate: 0.55, delay: 0.03 });
+    this.rumble?.(0.9, 0.75, 180);
+    this.effects.ringPulse(player.pos, 3.4, "#ff4a2a", 0.34, 0.1);
+    this.effects.ringPulse(center, 2.2, "#ffd27a", 0.26, 0.16);
+    this.effects.explosion(center, 1.9, "#ff3a1f", "fire");
+    this.effects.blood(center, "#c8201a", 25, 1.45);
+    this.effects.pulseFlash(center, "#ff5a3a", 1.35, 0.18);
+
+    const reach = 5.5;
+    const damage = 260 * player.loadout.damageMultiplier;
+    let hitAny = false;
+    let killAny = false;
+    for (const enemy of ctx.enemies) {
+      if (!enemy.alive) continue;
+      const dx = enemy.pos.x - player.pos.x;
+      const dz = enemy.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > reach + enemy.radius) continue;
+      if (Math.abs(enemy.center().y - (player.pos.y + 1.15)) > 3.2) continue;
+      const facing = dist > 0.01 ? (dx * forward.x + dz * forward.z) / dist : 1;
+      if (facing < -0.05) continue;
+      if (ctx.world.rayBlocked(eyes, enemy.center())) continue;
+      const before = enemy.alive;
+      enemy.takeDamage(damage, {
+        point: { x: center.x, y: center.y, z: center.z },
+        direction: { x: forward.x, y: 0, z: forward.z },
+        source: "blast",
+      }, fx);
+      hitAny = true;
+      if (before && !enemy.alive) killAny = true;
+    }
+
+    const nest = ctx.nest;
+    if (nest && nest.alive) {
+      const dx = nest.pos.x - player.pos.x;
+      const dz = nest.pos.z - player.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const facing = dist > 0.01 ? (dx * forward.x + dz * forward.z) / dist : 1;
+      if (dist <= reach + nest.radius && facing > -0.05) {
+        const before = nest.alive;
+        nest.takeDamage(damage * 1.4, nest.center(), fx);
+        hitAny = true;
+        if (before && !nest.alive) killAny = true;
+      }
+    }
+
+    if (hitAny) this.bus.emit("hitmarker", { weak: false, kill: killAny });
   }
 
   // -------------------------------------------------------------------------
@@ -174,7 +252,7 @@ export class AbilitySystem {
     const center = target.center();
     const before = target.alive;
 
-    this.effects.blood(center, target.def.color, 28, 1.3);
+    this.effects.blood(center, target.bloodColor, 34, 1.5);
     this.effects.sparks(center, "#c7ff5a", 20, 1.3);
     this.effects.ringPulse(player.pos, 1.9, "#c7ff5a", 0.32, 0.2);
     this.effects.pulseFlash(center, "#e6ff9a", 1.3, 0.22);
@@ -183,6 +261,7 @@ export class AbilitySystem {
     this.rumble?.(0.72, 0.62, 190);
 
     target.kill("chainsaw", { effects: this.effects, audio: this.audio });
+    player.bloodPunch = 1;
     this.bus.emit("hitmarker", { weak: false, kill: before && !target.alive });
   }
 

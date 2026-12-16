@@ -1146,3 +1146,74 @@ export function getParticleTexture(scene: Scene, kind: ParticleTextureKind): Tex
   cache.set(key, texture);
   return texture;
 }
+
+function drawBloodDecal(variant: number): HTMLCanvasElement {
+  const size = 128;
+  const canvas = makeCanvas(size);
+  const ctx = canvas.getContext("2d")!;
+  const rand = mulberry32(0xb100d + variant * 9176);
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = "rgba(255,255,255,0.96)";
+
+  // Central irregular pool.
+  const lobes = 9 + variant;
+  for (let i = 0; i < lobes; i++) {
+    const angle = rand() * Math.PI * 2;
+    const dist = rand() * 20;
+    const radius = 7 + rand() * 17;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(angle) * dist, 64 + Math.sin(angle) * dist, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Directional cast-off streaks and droplets.
+  const streaks = 3 + (variant % 2);
+  for (let i = 0; i < streaks; i++) {
+    const angle = (i / streaks) * Math.PI * 2 + rand() * 0.9;
+    const start = 14 + rand() * 12;
+    const length = 20 + rand() * 26;
+    ctx.save();
+    ctx.translate(64, 64);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.ellipse(start + length * 0.5, 0, length * 0.55, 3.5 + rand() * 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    const tipX = 64 + Math.cos(angle) * (start + length + 6 + rand() * 10);
+    const tipY = 64 + Math.sin(angle) * (start + length + 6 + rand() * 10);
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 2 + rand() * 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine satellite spatter near the rim.
+  for (let i = 0; i < 18; i++) {
+    const angle = rand() * Math.PI * 2;
+    const dist = 34 + rand() * 25;
+    ctx.globalAlpha = 0.55 + rand() * 0.4;
+    ctx.beginPath();
+    ctx.arc(64 + Math.cos(angle) * dist, 64 + Math.sin(angle) * dist, 1.4 + rand() * 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  return canvas;
+}
+
+/** Procedural alpha-masked splatter used for persistent floor and wall blood decals. */
+export function getBloodDecalTexture(scene: Scene, variant = 0): Texture {
+  let cache = MISC_CACHE.get(scene);
+  if (!cache) {
+    cache = new Map();
+    MISC_CACHE.set(scene, cache);
+  }
+  const index = ((variant % 4) + 4) % 4;
+  const key = `bloodDecal:${index}`;
+  const existing = cache.get(key);
+  if (existing) return existing;
+  const texture = toTexture(scene, key, drawBloodDecal(index), true);
+  texture.hasAlpha = true;
+  texture.wrapU = Texture.CLAMP_ADDRESSMODE;
+  texture.wrapV = Texture.CLAMP_ADDRESSMODE;
+  cache.set(key, texture);
+  return texture;
+}

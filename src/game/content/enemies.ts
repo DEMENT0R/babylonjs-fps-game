@@ -23,6 +23,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 7,
     meleeRange: 2.1,
     color: "#ff7a2a",
+    bloodColor: "#b0241b",
     attacks: [
       { kind: "melee", damage: 12, range: 2.5, cooldown: 0.95, windup: 0.32 },
       {
@@ -68,6 +69,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 11,
     meleeRange: 2.0,
     color: "#a7d95a",
+    bloodColor: "#8f1e18",
     attacks: [
       { kind: "melee", damage: 7, range: 2.3, cooldown: 1.0, windup: 0.3 },
       {
@@ -114,6 +116,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 9,
     meleeRange: 2.8,
     color: "#ff5a3c",
+    bloodColor: "#2f8fe8",
     attacks: [
       { kind: "melee", damage: 14, range: 3.2, cooldown: 1.1, windup: 0.35 },
       {
@@ -159,6 +162,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 6,
     meleeRange: 2.7,
     color: "#d1863f",
+    bloodColor: "#8f1a12",
     attacks: [
       { kind: "melee", damage: 24, range: 3.1, cooldown: 0.9, windup: 0.42 },
       {
@@ -200,6 +204,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 10,
     meleeRange: 2.9,
     color: "#ff8a2a",
+    bloodColor: "#9b2d1a",
     attacks: [
       {
         kind: "cannon",
@@ -266,6 +271,7 @@ export const ENEMIES: EnemyDef[] = [
     preferredRange: 6,
     meleeRange: 4.6,
     color: "#ff3b1f",
+    bloodColor: "#c92518",
     boss: true,
     summonAt: [0.66, 0.33],
     summons: [

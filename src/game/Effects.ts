@@ -1,15 +1,65 @@
 import {
+  Axis,
   Color3,
   Color4,
   LinesMesh,
   Mesh,
   MeshBuilder,
   ParticleSystem,
+  Quaternion,
   Scene,
+  Space,
   StandardMaterial,
   Vector3,
 } from "@babylonjs/core";
-import { getParticleTexture, type ParticleTextureKind } from "./world/Textures";
+import { getBloodDecalTexture, getParticleTexture, type ParticleTextureKind } from "./world/Textures";
+
+const MAX_GIBS = 64;
+const MAX_BLOOD_DECALS = 86;
+const TAU = Math.PI * 2;
+const Z_AXIS = new Vector3(0, 0, 1);
+const UP_AXIS = new Vector3(0, 1, 0);
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function mixHex(base: string, target: string, amount: number): string {
+  const a = Color3.FromHexString(base);
+  const b = Color3.FromHexString(target);
+  const t = clampNumber(amount, 0, 1);
+  const toHex = (v: number): string => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0");
+  return `#${toHex(a.r + (b.r - a.r) * t)}${toHex(a.g + (b.g - a.g) * t)}${toHex(a.b + (b.b - a.b) * t)}`;
+}
+
+function shadeHex(base: string, factor: number): string {
+  const c = Color3.FromHexString(base);
+  const f = clampNumber(factor, 0, 1);
+  const toHex = (v: number): string => Math.max(0, Math.min(255, Math.round(v * f * 255))).toString(16).padStart(2, "0");
+  return `#${toHex(c.r)}${toHex(c.g)}${toHex(c.b)}`;
+}
+
+type GibKind = "meat" | "bone" | "armor" | "head" | "limb" | "leg" | "jaw";
+export type GoreLimbPart = "head" | "jaw" | "armL" | "armR" | "legL" | "legR";
+
+export interface GibBurstOptions {
+  count?: number;
+  bones?: number;
+  armor?: number;
+  scale?: number;
+  power?: number;
+  direction?: Vector3;
+  bias?: number;
+}
+
+interface ActiveGib {
+  mesh: Mesh;
+  vel: Vector3;
+  spin: Vector3;
+  ttl: number;
+  floorY: number;
+  baseScale: Vector3;
+}
 
 interface TransientMesh {
   mesh: Mesh;
@@ -77,6 +127,10 @@ export class EffectsSystem {
   private readonly transients: TransientMesh[] = [];
   private readonly particleBursts: ActiveParticles[] = [];
   private readonly tracers: ActiveTracer[] = [];
+  private readonly gibs: ActiveGib[] = [];
+  private readonly bloodDecals: Mesh[] = [];
+  private readonly gibMaterials = new Map<string, StandardMaterial>();
+  private readonly decalMaterials = new Map<string, StandardMaterial>();
   private shake = 0;
   private time = 0;
 
@@ -145,25 +199,150 @@ export class EffectsSystem {
   blood(point: Vector3, color = "#b51c1c", count = 16, scale = 1): void {
     this.burst({
       texture: "blood",
-      count,
-      color1: "#e24a2e",
+      count: Math.max(4, Math.round(count * 1.15)),
+      color1: mixHex(color, "#fff0e4", 0.26),
       color2: color,
-      colorDead: "#3a0707",
-      sizeMin: 0.08 * scale,
-      sizeMax: 0.24 * scale,
-      lifeMin: 0.28,
-      lifeMax: 0.7,
-      speedMin: 1.5 * scale,
-      speedMax: 6.5 * scale,
-      gravityY: -13,
+      colorDead: shadeHex(color, 0.24),
+      sizeMin: 0.045 * scale,
+      sizeMax: 0.16 * scale,
+      lifeMin: 0.26,
+      lifeMax: 0.72,
+      speedMin: 1.7 * scale,
+      speedMax: 7.4 * scale,
+      gravityY: -16,
       additive: false,
     }, point);
-    this.flashSphere(point, "#ff5a2a", 0.18 * scale, 0.35 * scale, 0.06, 0.35);
+    this.flashSphere(point, color, 0.14 * scale, 0.3 * scale, 0.055, 0.24);
+  }
+
+  /** Persistent alpha-blended blood splatter on a floor or wall. */
+  bloodDecal(point: Vector3, color = "#8f1a16", size = 1, normal: Vector3 = UP_AXIS): void {
+    const n = normal.clone().normalize();
+    const variant = Math.floor(Math.random() * 4);
+    const mesh = MeshBuilder.CreatePlane("bloodDecal", { size: 1 }, this.scene);
+    mesh.material = this.decalMaterial(color, variant);
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.position.copyFrom(point).addInPlace(n.scale(0.018));
+    const rotation = new Quaternion();
+    Quaternion.FromUnitVectorsToRef(Z_AXIS, n, rotation);
+    mesh.rotationQuaternion = rotation;
+    mesh.rotate(Axis.Z, Math.random() * TAU, Space.LOCAL);
+    const stretch = 0.78 + Math.random() * 0.5;
+    const stretchZ = 0.8 + Math.random() * 0.45;
+    mesh.scaling.set(size * stretch, size * stretchZ, 1);
+    this.bloodDecals.push(mesh);
+    while (this.bloodDecals.length > MAX_BLOOD_DECALS) {
+      const oldest = this.bloodDecals.shift();
+      oldest?.dispose(false, false);
+    }
+  }
+
+  /** Spawns a detached head/limb chunk plus loose meat and bone fragments. */
+  gibLimb(
+    position: Vector3,
+    part: GoreLimbPart,
+    color: string,
+    size: number,
+    direction?: Vector3,
+  ): void {
+    const dir = direction ? direction.clone() : new Vector3(0, 0, 1);
+    dir.y = 0;
+    if (dir.lengthSquared() < 1e-4) dir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    dir.normalize();
+    const s = Math.max(0.12, size);
+    const lateral = (Math.random() - 0.5) * 2.4;
+    const velocity = new Vector3(
+      dir.x * (2.4 + Math.random() * 2.8) - dir.z * lateral,
+      2.5 + Math.random() * 2.8,
+      dir.z * (2.4 + Math.random() * 2.8) + dir.x * lateral,
+    );
+    const kind: GibKind =
+      part === "head" ? "head" : part === "jaw" ? "jaw" : part.startsWith("leg") ? "leg" : "limb";
+    const mainSize = kind === "head" ? s * 1.05 : kind === "jaw" ? s * 1.0 : kind === "leg" ? s * 1.28 : s * 1.18;
+    this.spawnGib(kind, color, position, velocity, mainSize, 6.8);
+    const extra = kind === "head" ? 4 : 2;
+    for (let i = 0; i < extra; i++) {
+      const angle = Math.random() * TAU;
+      const speed = 1.4 + Math.random() * 3.6;
+      this.spawnGib(
+        i === extra - 1 && kind !== "head" ? "bone" : "meat",
+        i === extra - 1 && kind !== "head" ? "#cbb58f" : color,
+        position.add(new Vector3((Math.random() - 0.5) * s * 0.6, (Math.random() - 0.5) * s * 0.5, (Math.random() - 0.5) * s * 0.6)),
+        new Vector3(Math.cos(angle) * speed + velocity.x * 0.45, 1.6 + Math.random() * 3.2, Math.sin(angle) * speed + velocity.z * 0.45),
+        s * (0.28 + Math.random() * 0.24),
+        5.8,
+      );
+    }
+    this.blood(position, color, Math.round(8 + s * 12), Math.max(0.7, s * 1.6));
+  }
+
+  /** Bursts meat, bone, and armor debris; direction biases the spray away from the player. */
+  gibBurst(point: Vector3, color: string, options: GibBurstOptions = {}): void {
+    const scale = Math.max(0.45, options.scale ?? 1);
+    const power = Math.max(0.3, options.power ?? 1);
+    const dir = options.direction ? options.direction.clone() : null;
+    if (dir) {
+      dir.y = Math.max(0, dir.y);
+      if (dir.lengthSquared() < 1e-4) dir.set(0, 0, 1);
+      dir.normalize();
+    }
+    const push = dir ? 2.6 * power * clampNumber(options.bias ?? 0.8, 0, 1.5) : 0;
+    const meatCount = Math.max(2, options.count ?? Math.max(4, Math.round(7 * scale)));
+    for (let i = 0; i < meatCount; i++) {
+      const angle = Math.random() * TAU;
+      const speed = (1.8 + Math.random() * 4.4) * power * (0.7 + scale * 0.25);
+      const velocity = new Vector3(
+        Math.cos(angle) * speed + (dir ? dir.x * push : 0),
+        (1.7 + Math.random() * 4.4) * power,
+        Math.sin(angle) * speed + (dir ? dir.z * push : 0),
+      );
+      this.spawnGib(
+        "meat",
+        color,
+        point.add(new Vector3((Math.random() - 0.5) * 0.35 * scale, (Math.random() - 0.5) * 0.3 * scale, (Math.random() - 0.5) * 0.35 * scale)),
+        velocity,
+        scale * (0.09 + Math.random() * 0.11),
+        5.6 + Math.random() * 1.4,
+      );
+    }
+    const boneCount = options.bones ?? Math.round(meatCount * 0.35);
+    for (let i = 0; i < boneCount; i++) {
+      const angle = Math.random() * TAU;
+      const speed = (2.0 + Math.random() * 4.0) * power;
+      this.spawnGib(
+        "bone",
+        "#cbb58f",
+        point.add(new Vector3((Math.random() - 0.5) * 0.3 * scale, (Math.random() - 0.3) * 0.35 * scale, (Math.random() - 0.5) * 0.3 * scale)),
+        new Vector3(Math.cos(angle) * speed + (dir ? dir.x * push : 0), 2.0 + Math.random() * 3.8 * power, Math.sin(angle) * speed + (dir ? dir.z * push : 0)),
+        scale * (0.085 + Math.random() * 0.075),
+        6.4,
+      );
+    }
+    const armorCount = options.armor ?? 0;
+    for (let i = 0; i < armorCount; i++) {
+      const angle = Math.random() * TAU;
+      const speed = (2.0 + Math.random() * 4.2) * power;
+      this.spawnGib(
+        "armor",
+        i % 3 === 0 ? shadeHex(color, 0.6) : "#414950",
+        point.add(new Vector3((Math.random() - 0.5) * 0.4 * scale, (Math.random() - 0.25) * 0.4 * scale, (Math.random() - 0.5) * 0.4 * scale)),
+        new Vector3(Math.cos(angle) * speed + (dir ? dir.x * push : 0), 2.2 + Math.random() * 4.0 * power, Math.sin(angle) * speed + (dir ? dir.z * push : 0)),
+        scale * (0.11 + Math.random() * 0.1),
+        6.8,
+      );
+    }
   }
 
   impact(point: Vector3, color: string, kind: "metal" | "flesh" | "energy"): void {
     if (kind === "flesh") {
-      this.blood(point, color, 10, 0.8);
+      this.blood(point, color, 10, 0.85);
+      const spread = 0.34;
+      this.bloodDecal(
+        new Vector3(point.x + (Math.random() - 0.5) * spread, 0.012, point.z + (Math.random() - 0.5) * spread),
+        color,
+        0.42 + Math.random() * 0.38,
+      );
     } else {
       this.sparks(point, kind === "energy" ? color : "#ffd28a", kind === "energy" ? 12 : 7, 0.8);
     }
@@ -298,6 +477,43 @@ export class EffectsSystem {
     this.time += dt;
     this.shake = Math.max(0, this.shake - dt * (2.6 + this.shake * 2.2));
 
+    for (let i = this.gibs.length - 1; i >= 0; i--) {
+      const gib = this.gibs[i];
+      gib.ttl -= dt;
+      if (gib.ttl <= 0) {
+        gib.mesh.dispose(false, false);
+        this.gibs.splice(i, 1);
+        continue;
+      }
+      gib.vel.y -= 18 * dt;
+      gib.mesh.position.x += gib.vel.x * dt;
+      gib.mesh.position.y += gib.vel.y * dt;
+      gib.mesh.position.z += gib.vel.z * dt;
+      if (gib.mesh.position.y <= gib.floorY) {
+        gib.mesh.position.y = gib.floorY;
+        if (gib.vel.y < -0.65) {
+          gib.vel.y = -gib.vel.y * 0.3;
+          gib.vel.x *= 0.58;
+          gib.vel.z *= 0.58;
+          gib.spin.scaleInPlace(0.62);
+        } else {
+          gib.vel.y = 0;
+          gib.vel.x *= 0.78;
+          gib.vel.z *= 0.78;
+        }
+      }
+      if (gib.vel.x * gib.vel.x + gib.vel.z * gib.vel.z < 0.05 && gib.mesh.position.y <= gib.floorY + 0.002) {
+        gib.spin.scaleInPlace(Math.max(0, 1 - dt * 9));
+      }
+      gib.mesh.rotation.x += gib.spin.x * dt;
+      gib.mesh.rotation.y += gib.spin.y * dt;
+      gib.mesh.rotation.z += gib.spin.z * dt;
+      if (gib.ttl < 0.9) {
+        const fade = Math.max(0.02, gib.ttl / 0.9);
+        gib.mesh.scaling.set(gib.baseScale.x * fade, gib.baseScale.y * fade, gib.baseScale.z * fade);
+      }
+    }
+
     for (let i = this.transients.length - 1; i >= 0; i--) {
       const item = this.transients[i];
       item.ttl -= dt;
@@ -352,16 +568,134 @@ export class EffectsSystem {
     this.tracers.length = 0;
     for (const burst of this.particleBursts) burst.system.dispose(false);
     this.particleBursts.length = 0;
+    for (const gib of this.gibs) gib.mesh.dispose(false, false);
+    this.gibs.length = 0;
+    for (const decal of this.bloodDecals) decal.dispose(false, false);
+    this.bloodDecals.length = 0;
     this.shake = 0;
   }
 
   dispose(): void {
     this.clear();
+    for (const material of this.gibMaterials.values()) material.dispose(false, false);
+    this.gibMaterials.clear();
+    for (const material of this.decalMaterials.values()) material.dispose(false, false);
+    this.decalMaterials.clear();
   }
 
   // -------------------------------------------------------------------------
   // Internals
   // -------------------------------------------------------------------------
+
+  private decalMaterial(color: string, variant: number): StandardMaterial {
+    const key = `${color}|${variant}`;
+    let material = this.decalMaterials.get(key);
+    if (!material) {
+      material = new StandardMaterial(`bloodDecalMat_${variant}`, this.scene);
+      material.disableLighting = true;
+      material.diffuseTexture = getBloodDecalTexture(this.scene, variant);
+      material.diffuseColor = Color3.FromHexString(color);
+      material.emissiveColor = Color3.FromHexString(color).scale(0.06);
+      material.specularColor = Color3.Black();
+      material.useAlphaFromDiffuseTexture = true;
+      material.alpha = 0.92;
+      material.backFaceCulling = false;
+      material.disableDepthWrite = true;
+      this.decalMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  private gibMaterial(color: string, kind: "meat" | "bone" | "armor"): StandardMaterial {
+    const key = `${kind}|${color}`;
+    let material = this.gibMaterials.get(key);
+    if (!material) {
+      material = new StandardMaterial(`gibMat_${kind}`, this.scene);
+      const base = Color3.FromHexString(kind === "meat" ? mixHex(color, "#1a0202", 0.24) : color);
+      material.diffuseColor = base;
+      material.emissiveColor = base.scale(kind === "meat" ? 0.12 : 0.07);
+      material.specularColor = kind === "bone" ? new Color3(0.16, 0.14, 0.11) : new Color3(0.05, 0.045, 0.045);
+      material.specularPower = 22;
+      material.maxSimultaneousLights = 4;
+      this.gibMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  private spawnGib(
+    kind: GibKind,
+    color: string,
+    position: Vector3,
+    velocity: Vector3,
+    size: number,
+    ttl: number,
+  ): void {
+    if (this.gibs.length >= MAX_GIBS) {
+      const oldest = this.gibs.shift();
+      oldest?.mesh.dispose(false, false);
+    }
+    const scene = this.scene;
+    let mesh: Mesh;
+    let materialKind: "meat" | "bone" | "armor" = "meat";
+    let materialColor = color;
+    let scaleX = size;
+    let scaleY = size;
+    let scaleZ = size;
+    if (kind === "bone") {
+      mesh = MeshBuilder.CreateCylinder("gibBone", { height: 1, diameterTop: 0.08, diameterBottom: 0.24, tessellation: 4 }, scene);
+      materialKind = "bone";
+      materialColor = "#cbb58f";
+      scaleX = size * 0.86;
+      scaleY = size * 1.5;
+      scaleZ = size * 0.86;
+    } else if (kind === "armor") {
+      mesh = MeshBuilder.CreateBox("gibArmor", { size: 1 }, scene);
+      materialKind = "armor";
+      scaleX = size * (0.42 + Math.random() * 0.32);
+      scaleY = size * (0.26 + Math.random() * 0.24);
+      scaleZ = size * (0.76 + Math.random() * 0.4);
+    } else if (kind === "head") {
+      mesh = MeshBuilder.CreateSphere("gibHead", { diameter: 1, segments: 4 }, scene);
+      scaleX = size * 1.05;
+      scaleY = size * 0.95;
+      scaleZ = size * 1.05;
+    } else if (kind === "jaw") {
+      mesh = MeshBuilder.CreateSphere("gibJaw", { diameter: 1, segments: 3 }, scene);
+      scaleX = size * 0.95;
+      scaleY = size * 0.52;
+      scaleZ = size * 1.1;
+    } else if (kind === "limb") {
+      mesh = MeshBuilder.CreateSphere("gibLimb", { diameter: 1, segments: 3 }, scene);
+      scaleX = size * 0.62;
+      scaleY = size * 1.5;
+      scaleZ = size * 0.62;
+    } else if (kind === "leg") {
+      mesh = MeshBuilder.CreateSphere("gibLeg", { diameter: 1, segments: 3 }, scene);
+      scaleX = size * 0.72;
+      scaleY = size * 1.7;
+      scaleZ = size * 0.72;
+    } else {
+      mesh = MeshBuilder.CreateSphere("gibMeat", { diameter: 1, segments: 2 }, scene);
+      scaleX = size * (0.9 + Math.random() * 0.4);
+      scaleY = size * (0.62 + Math.random() * 0.42);
+      scaleZ = size * (0.84 + Math.random() * 0.36);
+    }
+    const material = this.gibMaterial(materialColor, materialKind);
+    mesh.material = material;
+    mesh.isPickable = false;
+    mesh.position.copyFrom(position);
+    mesh.scaling.set(scaleX, scaleY, scaleZ);
+    mesh.rotation.set(Math.random() * TAU, Math.random() * TAU, Math.random() * TAU);
+    const baseScale = new Vector3(scaleX, scaleY, scaleZ);
+    this.gibs.push({
+      mesh,
+      vel: velocity.clone(),
+      spin: new Vector3((Math.random() - 0.5) * 11, (Math.random() - 0.5) * 11, (Math.random() - 0.5) * 11),
+      ttl,
+      floorY: 0.09 + Math.min(0.38, size * 0.36),
+      baseScale,
+    });
+  }
 
   private flashSphere(point: Vector3, color: string, fromScale: number, toScale: number, ttl: number, alpha: number, additive = false): void {
     const sphere = MeshBuilder.CreateSphere("flash", { diameter: 1, segments: 8 }, this.scene);
