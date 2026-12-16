@@ -9,6 +9,25 @@ type OverlayName = "none" | "menu" | "paused" | "dead" | "cleared" | "victory";
 type PanelName = "settings" | "arsenal" | "codex" | "controls" | "confirm";
 type SettingsTab = "game" | "video" | "audio" | "controls" | "touch";
 type CodexTab = "enemies" | "weapons" | "world";
+type UiDirection = "up" | "down" | "left" | "right";
+
+interface UiGamepadState {
+  a: boolean;
+  b: boolean;
+  start: boolean;
+  lb: boolean;
+  rb: boolean;
+  dir: UiDirection | null;
+}
+
+const EMPTY_UI_GAMEPAD: UiGamepadState = {
+  a: false,
+  b: false,
+  start: false,
+  lb: false,
+  rb: false,
+  dir: null,
+};
 
 interface SubtitleEntry {
   speaker: string;
@@ -153,6 +172,13 @@ export class UI {
   private hudVisible = false;
   private touchActive = false;
   private touchPaused = false;
+
+  // Gamepad-driven DOM navigation for menus, settings and panels.
+  private gpPrev: UiGamepadState = { ...EMPTY_UI_GAMEPAD };
+  private gpDirActive: UiDirection | null = null;
+  private gpNextRepeat = 0;
+  private gpFocus: HTMLElement | null = null;
+  private gpRaf = 0;
 
   private currentMission: MissionDef | null = null;
   private currentArena: ArenaDef | null = null;
@@ -311,6 +337,7 @@ export class UI {
     this.touchActive = shouldUseTouchControls(this.game.settings.value);
     this.applyVisualSettings();
     this.syncSettingsPanel();
+    this.gpRaf = window.requestAnimationFrame(this.pollGamepadUi);
   }
 
   // -------------------------------------------------------------------------
@@ -617,6 +644,7 @@ export class UI {
   // -------------------------------------------------------------------------
 
   private setOverlay(name: OverlayName): void {
+    this.clearGpFocus();
     this.lastOverlay = name;
     this.screenMenu.classList.toggle("overlay--show", name === "menu");
     this.screenPause.classList.toggle("overlay--show", name === "paused");
@@ -627,6 +655,7 @@ export class UI {
   }
 
   private closePanel(): void {
+    this.clearGpFocus();
     this.panel = null;
     this.panelLayer.classList.remove("panel-layer--show");
     this.panelLayer.setAttribute("aria-hidden", "true");
@@ -907,6 +936,7 @@ export class UI {
 
   private openPanel(name: PanelName): void {
     if (name === "confirm") return;
+    this.clearGpFocus();
     this.panel = name;
     this.panelLayer.classList.add("panel-layer--show");
     this.panelLayer.setAttribute("aria-hidden", "false");
@@ -957,6 +987,7 @@ export class UI {
   }
 
   private openConfirmNew(): void {
+    this.clearGpFocus();
     this.panel = "confirm";
     this.panelLayer.classList.add("panel-layer--show");
     this.panelLayer.setAttribute("aria-hidden", "false");
@@ -1149,7 +1180,7 @@ export class UI {
         ${rangeRow("sensitivity", "Чувствительность обзора", 0.2, 3, 0.05, s.sensitivity, "Мышь, правый стик геймпада и свайпы на тачскрине.")}
         ${toggleRow("invertY", "Инвертировать вертикаль", "Движение мыши/стика вниз поднимает камеру.", s.invertY)}
         ${toggleRow("vibration", "Вибрация геймпада", "Отдача оружия, взрывы, рывок и урон.", s.vibration)}
-        <p class="panel__note">Полная раскладка — во вкладке «Управление» главного меню или паузы.</p>
+        <p class="panel__note">Полная раскладка — в разделе «Управление» главного меню или паузы. Меню и настройки также работают с геймпада: D-pad/стик, A, B, LB/RB.</p>
       `;
     } else {
       body = `
@@ -1358,6 +1389,7 @@ export class UI {
       ["Колесо оружия", "Q / Tab (удерживать)", "Y (удерживать)", "КОЛЕСО (удерживать + вести)"],
       ["Смена оружия", "1–5 / колесо мыши", "D-pad ← →", "СМЕНА"],
       ["Пауза", "Esc", "Start", "II"],
+      ["Меню и настройки", "Tab / Enter / Esc", "D-pad/стик · A · B · LB/RB", "Касание"],
     ];
     this.panelShell.innerHTML = `
       <div class="panel panel--controls">
@@ -1375,6 +1407,7 @@ export class UI {
             <div><h4>Бой</h4><p>Дробовик добивает оглушённых, Тяжёлая пушка точным выстрелом ломает орудия Манкубуса, Супердробовик крюком подтягивает к цели и поджигает. Огнемёт роняет броню, бензопила — патроны. Glory Kill лечит и даёт неуязвимость.</p></div>
             <div><h4>Мобильность</h4><p>Рывок с двумя зарядами даёт короткую неуязвимость, двойной прыжок и мантл помогают забираться на укрытия. Колесо оружия замедляет время.</p></div>
             <div><h4>Геймпад</h4><p>Подключите контроллер и нажмите любую кнопку. Поддерживаются вибрация и горячее подключение. Чувствительность и инверсия оси Y — в настройках.</p></div>
+            <div><h4>Интерфейс с геймпада</h4><p>D-pad или левый стик — переход по пунктам, A — выбрать/переключить, B — назад, LB/RB — вкладки настроек и кодекса. В настройках D-pad влево/вправо меняет значение слайдера, списка или переключателя. Start — пауза и возобновление.</p></div>
           </div>
         </div>
       </div>`;
@@ -1778,7 +1811,364 @@ export class UI {
     this.applyVisualSettings();
   }
 
+  // -------------------------------------------------------------------------
+  // Gamepad UI navigation (menus, settings, arsenal, codex, overlays)
+  // -------------------------------------------------------------------------
+
+  private readUiGamepad(): UiGamepadState | null {
+    if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return null;
+    let pad: Gamepad | null = null;
+    for (const candidate of navigator.getGamepads()) {
+      if (candidate && candidate.connected) {
+        pad = candidate;
+        break;
+      }
+    }
+    if (!pad) return null;
+    const pressed = (index: number): boolean => {
+      const button = pad!.buttons[index];
+      return Boolean(button && (button.pressed || button.value > 0.5));
+    };
+    const ax = pad.axes[0] ?? 0;
+    const ay = pad.axes[1] ?? 0;
+    let dir: UiDirection | null = null;
+    if (pressed(12) || ay < -0.55) dir = "up";
+    else if (pressed(13) || ay > 0.55) dir = "down";
+    else if (pressed(14) || ax < -0.55) dir = "left";
+    else if (pressed(15) || ax > 0.55) dir = "right";
+    return {
+      a: pressed(0),
+      b: pressed(1),
+      start: pressed(9),
+      lb: pressed(4),
+      rb: pressed(5),
+      dir,
+    };
+  }
+
+  private readonly pollGamepadUi = (): void => {
+    this.gpRaf = window.requestAnimationFrame(this.pollGamepadUi);
+    const gp = this.readUiGamepad();
+    if (!gp || this.game.state === "playing") {
+      this.gpPrev = gp ? { ...gp } : { ...EMPTY_UI_GAMEPAD };
+      this.gpDirActive = null;
+      this.gpNextRepeat = 0;
+      if (!gp) this.clearGpFocus();
+      return;
+    }
+    const prev = this.gpPrev;
+    this.gpPrev = { ...gp };
+    const now = performance.now();
+
+    if (gp.lb && !prev.lb) this.cycleGamepadTab(-1);
+    if (gp.rb && !prev.rb) this.cycleGamepadTab(1);
+
+    if (gp.dir) {
+      if (gp.dir !== this.gpDirActive) {
+        this.gpDirActive = gp.dir;
+        this.gpNextRepeat = now + 380;
+        this.handleGamepadDirection(gp.dir, false);
+      } else if (now >= this.gpNextRepeat) {
+        this.gpNextRepeat =
+          now + (this.gpFocus instanceof HTMLInputElement && this.gpFocus.type === "range" ? 85 : 135);
+        this.handleGamepadDirection(gp.dir, true);
+      }
+    } else {
+      this.gpDirActive = null;
+      this.gpNextRepeat = 0;
+    }
+
+    if (gp.a && !prev.a) this.activateGamepadFocus();
+    if (gp.b && !prev.b) this.gamepadBack();
+    if (gp.start && !prev.start) this.gamepadStart();
+  };
+
+  private clearGpFocus(): void {
+    this.gpFocus?.classList.remove("gp-focus");
+    this.gpFocus = null;
+  }
+
+  private gamepadContainer(): HTMLElement | null {
+    if (this.panel) return this.panelShell;
+    switch (this.lastOverlay) {
+      case "menu":
+        return this.screenMenu;
+      case "paused":
+        return this.screenPause;
+      case "dead":
+        return this.screenDeath;
+      case "cleared":
+        return this.screenCleared;
+      case "victory":
+        return this.screenVictory;
+      default:
+        return null;
+    }
+  }
+
+  private gamepadElementRect(el: HTMLElement): { cx: number; cy: number } | null {
+    let target: Element = el;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") {
+      target = el.closest(".setting-row")?.querySelector(".toggle-pill") ?? el;
+    }
+    const rect = target.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
+    return { cx: rect.left + rect.width / 2, cy: rect.top + rect.height / 2 };
+  }
+
+  private isGamepadFocusable(el: HTMLElement, container: HTMLElement): boolean {
+    if (!container.contains(el)) return false;
+    if ((el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement) && el.disabled) {
+      return false;
+    }
+    const style = window.getComputedStyle(el);
+    if (style.display === "none") return false;
+    if (el instanceof HTMLInputElement && el.type === "checkbox") {
+      return Boolean(this.gamepadElementRect(el));
+    }
+    if (style.visibility === "hidden") return false;
+    return Boolean(this.gamepadElementRect(el));
+  }
+
+  private gamepadFocusables(container: HTMLElement): HTMLElement[] {
+    return Array.from(container.querySelectorAll<HTMLElement>("button, input, select")).filter((el) =>
+      this.isGamepadFocusable(el, container),
+    );
+  }
+
+  private defaultGamepadFocus(container: HTMLElement): HTMLElement | null {
+    const firstEnabled = (selector: string): HTMLElement | null => {
+      const el = container.querySelector<HTMLElement>(selector);
+      return el && this.isGamepadFocusable(el, container) ? el : null;
+    };
+    if (this.panel) {
+      switch (this.panel) {
+        case "settings":
+          return (
+            firstEnabled(".panel__body [data-setting]") ??
+            firstEnabled(".tab--active") ??
+            this.gamepadFocusables(container)[0] ??
+            null
+          );
+        case "codex":
+          return (
+            firstEnabled(".tab--active") ??
+            firstEnabled(".codex-entry--active") ??
+            this.gamepadFocusables(container)[0] ??
+            null
+          );
+        case "arsenal":
+          return (
+            firstEnabled("[data-upgrade]:not([disabled])") ??
+            this.gamepadFocusables(container)[0] ??
+            null
+          );
+        case "confirm":
+          return firstEnabled("#confirm-yes") ?? this.gamepadFocusables(container)[0] ?? null;
+        case "controls":
+          return firstEnabled("#panel-back") ?? this.gamepadFocusables(container)[0] ?? null;
+      }
+    }
+    switch (this.lastOverlay) {
+      case "menu":
+        return firstEnabled("#menu-continue:not([disabled])") ?? firstEnabled("#menu-new") ?? null;
+      case "paused":
+        return firstEnabled("#pause-resume") ?? null;
+      case "dead":
+        return firstEnabled("#death-retry") ?? null;
+      case "cleared":
+        return firstEnabled("#cleared-continue") ?? null;
+      case "victory":
+        return firstEnabled("#victory-new") ?? null;
+      default:
+        return null;
+    }
+  }
+
+  private setGamepadFocus(el: HTMLElement): void {
+    if (this.gpFocus !== el) this.gpFocus?.classList.remove("gp-focus");
+    this.gpFocus = el;
+    el.classList.add("gp-focus");
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  private ensureGamepadFocus(container: HTMLElement): HTMLElement | null {
+    const current = this.gpFocus;
+    if (current && this.isGamepadFocusable(current, container)) return current;
+    const active = document.activeElement;
+    const next =
+      active instanceof HTMLElement && this.isGamepadFocusable(active, container)
+        ? active
+        : this.defaultGamepadFocus(container);
+    if (!next) {
+      this.clearGpFocus();
+      return null;
+    }
+    this.setGamepadFocus(next);
+    return next;
+  }
+
+  private adjustGamepadRange(input: HTMLInputElement, direction: number): void {
+    const min = Number.isFinite(Number(input.min)) ? Number(input.min) : 0;
+    const max = Number.isFinite(Number(input.max)) ? Number(input.max) : 100;
+    const step = Number(input.step) > 0 ? Number(input.step) : 0.05;
+    const current = Number(input.value);
+    const next = Math.min(max, Math.max(min, current + direction * step));
+    if (next === current) return;
+    input.value = String(next);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  private adjustGamepadSelect(select: HTMLSelectElement, direction: number): void {
+    const next = Math.min(select.options.length - 1, Math.max(0, select.selectedIndex + direction));
+    if (next === select.selectedIndex) return;
+    select.selectedIndex = next;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  private handleGamepadDirection(dir: UiDirection, repeat: boolean): void {
+    const container = this.gamepadContainer();
+    if (!container) return;
+    const focused =
+      this.gpFocus && this.isGamepadFocusable(this.gpFocus, container)
+        ? this.gpFocus
+        : document.activeElement instanceof HTMLElement &&
+            this.isGamepadFocusable(document.activeElement, container)
+          ? document.activeElement
+          : null;
+    if (!focused) {
+      // First D-pad/stick press just establishes focus in a freshly opened panel.
+      this.ensureGamepadFocus(container);
+      return;
+    }
+    const current = this.ensureGamepadFocus(container);
+    if (!current) return;
+    const horizontal = dir === "left" || dir === "right";
+    const sign = dir === "right" || dir === "down" ? 1 : -1;
+
+    if (current instanceof HTMLInputElement && current.type === "range" && horizontal) {
+      this.adjustGamepadRange(current, sign);
+      return;
+    }
+    if (current instanceof HTMLSelectElement && horizontal) {
+      this.adjustGamepadSelect(current, sign);
+      return;
+    }
+    if (current instanceof HTMLInputElement && current.type === "checkbox" && horizontal) {
+      if (!repeat) current.click();
+      return;
+    }
+
+    const currentRect = this.gamepadElementRect(current);
+    if (!currentRect) return;
+    const dx = dir === "left" ? -1 : dir === "right" ? 1 : 0;
+    const dy = dir === "up" ? -1 : dir === "down" ? 1 : 0;
+    const currentIsTab = current.matches("[data-ptab],[data-codex-tab]");
+    let best: HTMLElement | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const candidate of this.gamepadFocusables(container)) {
+      if (candidate === current) continue;
+      const candidateIsTab = candidate.matches("[data-ptab],[data-codex-tab]");
+      if (currentIsTab) {
+        if (horizontal && !candidateIsTab) continue;
+        if (!horizontal && candidateIsTab) continue;
+      } else if (candidateIsTab) {
+        continue;
+      }
+      const rect = this.gamepadElementRect(candidate);
+      if (!rect) continue;
+      const ox = rect.cx - currentRect.cx;
+      const oy = rect.cy - currentRect.cy;
+      const along = ox * dx + oy * dy;
+      if (along <= 4) continue;
+      const perp = Math.abs(ox * dy - oy * dx);
+      const score = along + perp * 3.5;
+      if (score < bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
+    }
+    if (best) this.setGamepadFocus(best);
+  }
+
+  private activateGamepadFocus(): void {
+    const container = this.gamepadContainer();
+    if (!container) return;
+    const current = this.gpFocus;
+    const el = current && this.isGamepadFocusable(current, container) ? current : this.ensureGamepadFocus(container);
+    if (!el) return;
+    if (el instanceof HTMLButtonElement) {
+      el.click();
+      return;
+    }
+    if (el instanceof HTMLInputElement) {
+      if (el.type === "checkbox" || el.type === "color") el.click();
+      return;
+    }
+    if (el instanceof HTMLSelectElement) {
+      this.adjustGamepadSelect(el, 1);
+    }
+  }
+
+  private cycleGamepadTab(delta: number): void {
+    const container = this.gamepadContainer();
+    if (!container) return;
+    const tabs = Array.from(container.querySelectorAll<HTMLButtonElement>(".tab"));
+    if (tabs.length === 0) return;
+    const index = tabs.findIndex((tab) => tab.classList.contains("tab--active"));
+    if (index < 0) return;
+    tabs[(index + delta + tabs.length) % tabs.length].click();
+    const fresh = this.gamepadContainer()?.querySelector<HTMLElement>(".tab--active");
+    if (fresh) this.setGamepadFocus(fresh);
+    else this.clearGpFocus();
+  }
+
+  private gamepadBack(): void {
+    if (this.panel) {
+      const back = this.panelShell.querySelector<HTMLButtonElement>("#panel-back");
+      if (back) back.click();
+      else this.closePanel();
+      return;
+    }
+    if (this.game.state === "paused") {
+      const resume = document.getElementById("pause-resume");
+      if (resume instanceof HTMLButtonElement && !resume.disabled) resume.click();
+    }
+  }
+
+  private gamepadStart(): void {
+    if (this.panel || this.game.state === "paused") return;
+    const clickById = (id: string): boolean => {
+      const el = document.getElementById(id);
+      if (el instanceof HTMLButtonElement && !el.disabled) {
+        el.click();
+        return true;
+      }
+      return false;
+    };
+    switch (this.game.state) {
+      case "menu":
+        if (!clickById("menu-continue")) clickById("menu-new");
+        break;
+      case "dead":
+        clickById("death-retry");
+        break;
+      case "cleared":
+        clickById("cleared-continue");
+        break;
+      default:
+        break;
+    }
+  }
+
   dispose(): void {
+    window.cancelAnimationFrame(this.gpRaf);
+    this.clearGpFocus();
     this.touch.dispose();
     this.root.remove();
   }

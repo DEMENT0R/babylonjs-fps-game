@@ -299,6 +299,24 @@ kbd {
   white-space: nowrap;
 }
 
+/* Gamepad UI focus marker (menus, settings, panels). */
+.gp-focus {
+  outline: 2px solid #ffd27a !important;
+  outline-offset: 3px;
+}
+
+.btn.gp-focus,
+.tab.gp-focus,
+.codex-entry.gp-focus {
+  filter: drop-shadow(0 0 7px rgba(255, 190, 90, 0.8));
+}
+
+.setting-row--toggle input.gp-focus + .toggle-pill {
+  outline: 2px solid #ffd27a;
+  outline-offset: 3px;
+  box-shadow: 0 0 10px rgba(255, 170, 70, 0.55);
+}
+
 /* ========================================================================== */
 /* Main menu                                                                  */
 /* ========================================================================== */
@@ -2284,7 +2302,7 @@ input[type="range"]:focus-visible {
 
 .upgrade-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 11px;
   margin-bottom: 20px;
 }
@@ -2367,15 +2385,24 @@ input[type="range"]:focus-visible {
 
 .upgrade-card__foot {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
+.upgrade-card__foot .btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 .upgrade-card__stat {
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--font-body);
   font-size: 11px;
-  line-height: 1.3;
+  line-height: 1.35;
   color: #d8c8b6;
 }
 
