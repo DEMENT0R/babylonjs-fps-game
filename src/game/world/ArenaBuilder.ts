@@ -10,7 +10,6 @@ import {
   PointLight,
   Scene,
   ShadowGenerator,
-  StandardMaterial,
   Texture,
   TransformNode,
   Vector3,
@@ -406,14 +405,15 @@ export class ArenaRuntime {
     const trimMatZ = mats.get("trim", { uScale: arena.width / 2.6, vScale: 0.4 });
     const floorMat = mats.get("floor", { uScale: arena.width / 4.2, vScale: arena.depth / 4.2 });
 
-    // Sky dome.
-    const skyMat = new StandardMaterial(`skyMat_${this.theme}`, scene);
-    skyMat.disableLighting = true;
-    skyMat.emissiveTexture = getSkyTexture(scene, this.theme);
-    skyMat.emissiveColor = Color3.White();
-    skyMat.specularColor = Color3.Black();
-    skyMat.fogEnabled = false;
+    // Sky dome: unlit PBR samples the procedural equirectangular sky as pure albedo.
+    const skyMat = new PBRMaterial(`skyMat_${this.theme}`, scene);
+    skyMat.unlit = true;
+    skyMat.albedoTexture = getSkyTexture(scene, this.theme);
+    skyMat.albedoColor = Color3.White();
     skyMat.backFaceCulling = false;
+    skyMat.fogEnabled = false;
+    skyMat.disableDepthWrite = true;
+    this.ownedMaterials.push(skyMat);
     const sky = MeshBuilder.CreateSphere("skyDome", { diameter: 280, segments: 24, sideOrientation: Mesh.BACKSIDE }, scene);
     sky.material = skyMat;
     sky.infiniteDistance = true;

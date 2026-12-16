@@ -240,7 +240,6 @@ export class AbilitySystem {
     }
     if (hitAny) {
       this.bus.emit("hitmarker", { weak: false, kill: killedAny });
-      this.effects.ringPulse(player.pos, 2.4, "#ff8a2a", 0.35, 0.2);
     }
   }
 

@@ -765,20 +765,20 @@ export class Enemy {
   }
 
   private updateTint(ctx: EnemyUpdateContext): void {
-    let addR = this.hitFlash * 1.25;
-    let addG = this.hitFlash * 0.98;
-    let addB = this.hitFlash * 0.8;
+    let addR = this.hitFlash * 0.55;
+    let addG = this.hitFlash * 0.42;
+    let addB = this.hitFlash * 0.3;
 
     if (this.state === "stagger") {
-      const pulse = 0.4 + 0.3 * Math.sin(ctx.time * 11 + this.phase);
-      addR += 0.08 * pulse * 2;
-      addG += 0.32 * pulse * 2;
-      addB += 0.95 * pulse * 2;
+      const pulse = 0.35 + 0.2 * Math.sin(ctx.time * 11 + this.phase);
+      addR += 0.015 * pulse;
+      addG += 0.09 * pulse;
+      addB += 0.36 * pulse;
     }
     if (this.burningTimer > 0) {
-      const flicker = 0.35 + 0.18 * Math.sin(ctx.time * 23 + this.phase);
-      addR += flicker;
-      addG += flicker * 0.35;
+      const flicker = 0.3 + 0.14 * Math.sin(ctx.time * 23 + this.phase);
+      addR += flicker * 0.5;
+      addG += flicker * 0.16;
     }
     for (const entry of this.model.tint) {
       const base = entry.baseEmissive;

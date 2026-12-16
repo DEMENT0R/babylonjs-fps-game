@@ -35,8 +35,8 @@ export class NpcRuntime {
     this.model.ringInner.rotation.z = Math.sin(this.time * 0.9) * 0.25;
     this.model.holo.position.y = 1.95 + Math.sin(this.time * 1.7) * 0.055;
     this.model.holo.rotation.y = this.time * 0.45;
-    const s = 1 + this.pulse * 0.28;
-    this.model.core.scaling.setAll(s);
+    const s = 0.2 * (1 + this.pulse * 0.28);
+    this.model.core.scaling.set(s, s, s);
     this.model.root.position.y = Math.sin(this.time * 0.8) * 0.012;
   }
 

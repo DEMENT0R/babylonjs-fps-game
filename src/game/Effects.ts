@@ -208,14 +208,14 @@ export class EffectsSystem {
 
   ringPulse(point: Vector3, radius: number, color: string, duration = 0.45, startScale = 0.12, vertical = false): void {
     const torus = MeshBuilder.CreateTorus("ringPulse", { diameter: 2, thickness: 0.09, tessellation: 40 }, this.scene);
-    const material = flashMaterial(this.scene, "ringPulseMat", color, 0.92, true);
+    const material = flashMaterial(this.scene, "ringPulseMat", color, 0.72, true);
     torus.material = material;
     torus.isPickable = false;
     const pos = new Vector3(point.x, Math.max(0.12, point.y + 0.08), point.z);
     torus.position.copyFrom(pos);
     if (vertical) torus.rotation.x = Math.PI / 2;
     torus.scaling.setAll(Math.max(0.05, radius * startScale));
-    this.transients.push({ mesh: torus, material, ttl: duration, maxTtl: duration, scaleFrom: radius * startScale, scaleTo: radius, baseAlpha: 0.92 });
+    this.transients.push({ mesh: torus, material, ttl: duration, maxTtl: duration, scaleFrom: radius * startScale, scaleTo: radius, baseAlpha: 0.72 });
   }
 
   spawnPortal(point: Vector3, color: string): void {
@@ -242,16 +242,16 @@ export class EffectsSystem {
   flameBurst(origin: Vector3, direction: Vector3, color = "#ff8a2a"): void {
     const ps = this.burst({
       texture: "glow",
-      count: 70,
+      count: 54,
       color1: "#fff1b8",
       color2: color,
       colorDead: "#7a1f08",
-      sizeMin: 0.16,
-      sizeMax: 0.52,
-      lifeMin: 0.28,
-      lifeMax: 0.62,
-      speedMin: 6,
-      speedMax: 13,
+      sizeMin: 0.12,
+      sizeMax: 0.38,
+      lifeMin: 0.24,
+      lifeMax: 0.56,
+      speedMin: 5,
+      speedMax: 11,
       gravityY: 1.5,
       radius: 0.18,
       directed: direction,
@@ -260,7 +260,7 @@ export class EffectsSystem {
     }, origin.add(direction.scale(0.6)));
     ps.minAngularSpeed = -1.5;
     ps.maxAngularSpeed = 1.5;
-    this.flashSphere(origin.add(direction.scale(1.1)), color, 0.5, 2.4, 0.28, 0.32);
+    this.flashSphere(origin.add(direction.scale(1.1)), color, 0.24, 1.35, 0.22, 0.16);
   }
 
   dashBurst(point: Vector3, color = "#9fe6ff"): void {

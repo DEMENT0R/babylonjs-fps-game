@@ -171,7 +171,8 @@ function createMaterialBag(scene: Scene): MaterialBag {
   return {
     tint,
     make(name, color, options = {}) {
-      const material = createColorMaterial(scene, name, color, options);
+      const softened = options.selfLit !== undefined ? { ...options, selfLit: options.selfLit * 0.38 } : options;
+      const material = createColorMaterial(scene, name, color, softened);
       tint.push({ material, baseEmissive: material.emissiveColor.clone(), baseIntensity: material.emissiveIntensity });
       return material;
     },
@@ -688,23 +689,23 @@ export function createItemModel(scene: Scene, def: ItemDef): TransformNode {
   const metal = createColorMaterial(scene, `itemMetal_${def.id}`, "#3a4046", {
     metallic: 0.72,
     roughness: 0.4,
-    selfLit: 0.16,
+    selfLit: 0.07,
   });
   const dark = createColorMaterial(scene, `itemDark_${def.id}`, "#1a1d20", {
     metallic: 0.55,
     roughness: 0.5,
-    selfLit: 0.1,
+    selfLit: 0.045,
   });
   const glow = createColorMaterial(scene, `itemGlow_${def.id}`, def.color, {
     emissive: def.color,
-    emissiveIntensity: 2.6,
+    emissiveIntensity: 0.72,
     metallic: 0.2,
     roughness: 0.3,
   });
   const accent = createColorMaterial(scene, `itemAccent_${def.id}`, "#f2a51f", {
     roughness: 0.5,
     metallic: 0.4,
-    selfLit: 0.2,
+    selfLit: 0.09,
   });
 
   switch (def.model) {
@@ -789,8 +790,8 @@ export function createVegaModel(scene: Scene): VegaModel {
   const root = new TransformNode("vegaRoot", scene);
   const metal = createColorMaterial(scene, "vegaMetal", "#2c3238", { metallic: 0.78, roughness: 0.36, selfLit: 0.1 });
   const dark = createColorMaterial(scene, "vegaDark", "#14181c", { metallic: 0.6, roughness: 0.5, selfLit: 0.08 });
-  const glow = createColorMaterial(scene, "vegaGlow", "#59d8ff", { emissive: "#59d8ff", emissiveIntensity: 2.8, metallic: 0.1, roughness: 0.3 });
-  const soft = createColorMaterial(scene, "vegaSoft", "#59d8ff", { emissive: "#2ea8ff", emissiveIntensity: 0.9, alpha: 0.3, metallic: 0, roughness: 0.2 });
+  const glow = createColorMaterial(scene, "vegaGlow", "#59d8ff", { emissive: "#3fc8ff", emissiveIntensity: 0.8, metallic: 0.1, roughness: 0.3 });
+  const soft = createColorMaterial(scene, "vegaSoft", "#59d8ff", { emissive: "#2ea8ff", emissiveIntensity: 0.14, alpha: 0.28, metallic: 0, roughness: 0.2 });
 
   kit.cyl("vegaBase", root, metal, 0, 0.12, 0, 0.24, 0.9, 1.1);
   kit.cyl("vegaBaseGlow", root, glow, 0, 0.25, 0, 0.04, 0.94, 0.94);

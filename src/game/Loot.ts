@@ -24,6 +24,8 @@ interface ActiveDrop {
 }
 
 const FIXED_BASE_Y = 0.62;
+const FIXED_SCALE = 0.6;
+const DROP_SCALE = 0.55;
 const FLOOR_BASE_Y = 0.4;
 const MAGNET_RADIUS = 4.3;
 const PICKUP_RADIUS = 1.05;
@@ -73,7 +75,7 @@ export class LootSystem {
     const def = CONTENT.items.get(itemId);
     const root = createItemModel(this.scene, def);
     root.position.set(x, FIXED_BASE_Y, z);
-    root.scaling.setAll(0.92);
+    root.scaling.setAll(FIXED_SCALE);
     const drop: ActiveDrop = {
       def,
       root,
@@ -93,7 +95,7 @@ export class LootSystem {
   spawnDrop(itemId: ItemId, x: number, y: number, z: number, ttl = DROP_TTL): void {
     const def = CONTENT.items.get(itemId);
     const root = createItemModel(this.scene, def);
-    root.scaling.setAll(0.82);
+    root.scaling.setAll(DROP_SCALE);
     const angle = Math.random() * Math.PI * 2;
     const speed = 2.2 + Math.random() * 2.6;
     const vel = new Vector3(Math.cos(angle) * speed, 3.4 + Math.random() * 2.4, Math.sin(angle) * speed);
@@ -245,7 +247,7 @@ export class LootSystem {
       drop.root.position.set(drop.pos.x, drop.pos.y + bob, drop.pos.z);
       drop.root.rotation.y += dt * 1.7;
       const pulse = 1 + Math.sin(drop.age * 3.1 + drop.phase) * 0.045;
-      drop.root.scaling.setAll((drop.scatter ? 0.82 : 0.92) * pulse);
+      drop.root.scaling.setAll((drop.scatter ? DROP_SCALE : FIXED_SCALE) * pulse);
     }
   }
 }
