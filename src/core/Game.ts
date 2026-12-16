@@ -253,12 +253,8 @@ export class Game {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.repeat || event.code !== "Escape") return;
     if (this.state === "playing") {
-      // When pointer lock is active the browser exits it on Escape; pointerlockchange pauses.
-      if (this.input.pointerLocked && this.expectPointerLock) return;
-      if (this.wheelOpen) {
-        this.closeWeaponWheel(false);
-        return;
-      }
+      // Pause immediately on Escape. With pointer lock the browser may also exit the lock
+      // itself (or swallow the key and only fire pointerlockchange); both paths converge on pause().
       this.pause();
       return;
     }

@@ -339,7 +339,7 @@ export class WeaponSystem {
       if (frame.altFirePressed) {
         this.tryAltFire(def, rt, ctx);
       }
-      const wantsPrimary = def.auto ? frame.fire : frame.firePressed;
+      const wantsPrimary = def.auto ? frame.fire || frame.firePressed : frame.firePressed;
       if (wantsPrimary && this.cooldown <= 0) {
         this.firePrimary(def, rt, ctx);
       }

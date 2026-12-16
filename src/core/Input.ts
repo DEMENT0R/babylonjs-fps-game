@@ -139,6 +139,7 @@ export class InputManager {
   private readonly keys = new Set<string>();
   private readonly pressedKeys = new Set<string>();
   private readonly mouseButtons = new Set<number>();
+  private readonly mousePressedButtons = new Set<number>();
   private mouseDX = 0;
   private mouseDY = 0;
   private wheelAccum = 0;
@@ -214,6 +215,7 @@ export class InputManager {
     this.keys.clear();
     this.pressedKeys.clear();
     this.mouseButtons.clear();
+    this.mousePressedButtons.clear();
     this.mouseDX = 0;
     this.mouseDY = 0;
     this.wheelAccum = 0;
@@ -225,7 +227,13 @@ export class InputManager {
     this.touchPressed.clear();
     this.touchWheelDragX = 0;
     this.touchWheelDragY = 0;
-    this.previousHeld = this.emptyHeld();
+    // Latch buttons already held across a state transition (menu A/Start -> gameplay)
+    // so they do not fire a jump, dash, shot or pause edge on the first gameplay frame.
+    this.padPrevStart = true;
+    const pad = this.pollGamepad(0);
+    this.previousHeld = { ...pad.buttons };
+    this.padPrevNext = pad.next;
+    this.padPrevPrev = pad.prev;
     this.padPauseEdge = false;
   }
 
@@ -347,8 +355,12 @@ export class InputManager {
       const gamepad = pad.buttons[action];
       const held = kb || touch || gamepad;
       const wasHeld = this.previousHeld[action];
+      const mousePressed =
+        (action === "fire" && this.mousePressedButtons.has(0)) ||
+        (action === "altFire" && this.mousePressedButtons.has(2));
       const pressed =
         (held && !wasHeld) ||
+        mousePressed ||
         this.touchPressed.has(action) ||
         (keyboardPressed !== null && keyboardPressed.has(action));
       heldState[action] = held;
@@ -403,6 +415,7 @@ export class InputManager {
 
     this.mouseDX = 0;
     this.mouseDY = 0;
+    this.mousePressedButtons.clear();
     this.touchLookDX = 0;
     this.touchLookDY = 0;
     this.touchPressed.clear();
@@ -454,6 +467,7 @@ export class InputManager {
 
   private readonly onBlur = (): void => {
     this.mouseButtons.clear();
+    this.mousePressedButtons.clear();
     this.mouseDX = 0;
     this.mouseDY = 0;
     this.wheelAccum = 0;
@@ -468,6 +482,7 @@ export class InputManager {
         this.requestPointerLock();
         return;
       }
+      if (!this.mouseButtons.has(event.button)) this.mousePressedButtons.add(event.button);
       this.mouseButtons.add(event.button);
     }
   };
@@ -497,6 +512,7 @@ export class InputManager {
   private readonly onPointerLockChange = (): void => {
     if (this.pointerLocked) return;
     this.mouseButtons.clear();
+    this.mousePressedButtons.clear();
     this.mouseDX = 0;
     this.mouseDY = 0;
   };
