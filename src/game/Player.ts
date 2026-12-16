@@ -414,7 +414,6 @@ export class Player {
       this.dashTimer = DASH_DURATION;
       this.dashCharges -= 1;
       if (this.dashCharges === DASH_CHARGES - 1) this.dashProgress = 0;
-      this.invulnerable = Math.max(this.invulnerable, 0.22);
       this.audio.playSfx("dash", { volume: 0.72 });
       this.effects.dashBurst(new Vector3(this.pos.x, this.pos.y, this.pos.z), "#a8ecff");
       this.effects.addShake(this.screenShakeEnabled ? 0.16 : 0);
