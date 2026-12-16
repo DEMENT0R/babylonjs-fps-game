@@ -1,0 +1,58 @@
+import type { UpgradeDef } from "../types";
+
+export const UPGRADES: UpgradeDef[] = [
+  {
+    id: "vitality",
+    name: "Живучесть",
+    description: "Увеличивает максимальный запас здоровья.",
+    icon: "✚",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Макс. здоровье: ${100 + level * 25}`,
+  },
+  {
+    id: "plating",
+    name: "Броневые пластины",
+    description: "Увеличивает максимальный запас брони.",
+    icon: "◈",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Макс. броня: ${100 + level * 25}`,
+  },
+  {
+    id: "reserves",
+    name: "Боеукладка",
+    description: "Увеличивает вместимость всех типов боеприпасов на 20% за уровень.",
+    icon: "▤",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Боезапас: +${level * 20}%`,
+  },
+  {
+    id: "thruster",
+    name: "Ускорители рывка",
+    description: "Сокращает время перезарядки заряда рывка на 15% за уровень.",
+    icon: "»",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Перезарядка рывка: −${level * 15}%`,
+  },
+  {
+    id: "belcher",
+    name: "Огнемётный контур",
+    description: "Сокращает перезарядку огнемёта на 15% и усиливает горение на 25% за уровень.",
+    icon: "▲",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Огнемёт: −${level * 15}% КД, +${level * 25}% урона`,
+  },
+  {
+    id: "arsenal",
+    name: "Калибровка арсенала",
+    description: "Увеличивает урон всего оружия на 10% за уровень.",
+    icon: "✦",
+    maxLevel: 3,
+    costs: [1, 2, 3],
+    format: (level) => `Урон оружия: +${level * 10}%`,
+  },
+];
