@@ -134,14 +134,16 @@ export class Player {
 
   applyLoadout(stats: LoadoutStats): void {
     const previousMax = this.maxHealth;
+    const previousArmorMax = this.maxArmor;
     this.loadout = stats;
     this.maxHealth = stats.maxHealth;
     this.maxArmor = stats.maxArmor;
     this.dashRecharge = stats.dashRecharge;
     this.flameCooldownMax = stats.flameCooldown;
     const healthGain = Math.max(0, this.maxHealth - previousMax);
+    const armorGain = Math.max(0, this.maxArmor - previousArmorMax);
     this.health = Math.min(this.maxHealth, this.health + healthGain);
-    this.armor = Math.min(this.maxArmor, this.armor);
+    this.armor = Math.min(this.maxArmor, this.armor + armorGain);
     this.flameCooldown = Math.min(this.flameCooldown, this.flameCooldownMax);
   }
 
@@ -186,7 +188,7 @@ export class Player {
   reviveFull(): void {
     this.health = this.maxHealth;
     this.armor = this.maxArmor;
-    this.chainsawFuel = Math.max(1, this.chainsawFuel);
+    this.chainsawFuel = this.maxChainsawFuel;
     this.dead = false;
     this.deathTilt = 0;
   }
@@ -245,11 +247,11 @@ export class Player {
 
   /** Meat-hook pull toward a demon; overrides horizontal velocity briefly. */
   startPull(dirX: number, dirZ: number, distance: number): void {
-    if (distance <= 0.6) return;
+    if (distance <= 0.08) return;
     const length = Math.hypot(dirX, dirZ) || 1;
     this.pullDirX = dirX / length;
     this.pullDirZ = dirZ / length;
-    this.pullTime = clamp(0.12 + distance / 26, 0.14, 0.62);
+    this.pullTime = clamp(distance / 25, 0.04, 0.5);
     this.dashing = false;
     this.onGround = false;
     this.vy = Math.max(this.vy, 3.1);
@@ -435,8 +437,9 @@ export class Player {
       this.velocity.x = this.pullDirX * 25;
       this.velocity.z = this.pullDirZ * 25;
       if (this.pullTime <= 0) {
-        this.velocity.x *= 0.3;
-        this.velocity.z *= 0.3;
+        // Stop at the hooked demon instead of carrying dash momentum past it.
+        this.velocity.x = 0;
+        this.velocity.z = 0;
       }
     } else if (this.dashing) {
       this.dashTimer -= dt;

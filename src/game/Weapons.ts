@@ -614,7 +614,7 @@ export class WeaponSystem {
       const dx = target.pos.x - this.player.pos.x;
       const dz = target.pos.z - this.player.pos.z;
       const distance = Math.hypot(dx, dz);
-      this.player.startPull(dx, dz, Math.max(0, distance - target.radius - 1.2));
+      this.player.startPull(dx, dz, Math.max(0, distance - target.radius - 1.35));
       this.player.kickFov(0.085);
       this.effects.ringPulse(this.player.pos, 1.5, alt.color ?? "#ffb02e", 0.3, 0.2);
       this.audio.playSfx("hitWeak", { volume: 0.6, rate: 0.8 });
