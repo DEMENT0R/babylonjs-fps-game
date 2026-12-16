@@ -3,10 +3,11 @@ import type { GameSettings } from "../core/Settings";
 import { CONTENT } from "../game/content";
 import { nextUpgradeCost, upgradeLevel } from "../game/loadout";
 import type { ArenaDef, EnemyId, MissionDef, QuestDef, UpgradeId, WeaponDef, WeaponId } from "../game/types";
+import { CHANGELOG_RELEASES, CREDITS, type ChangeKind } from "./about";
 import { shouldUseTouchControls, TouchControls } from "./TouchControls";
 
 type OverlayName = "none" | "menu" | "paused" | "dead" | "cleared" | "victory";
-type PanelName = "settings" | "arsenal" | "codex" | "controls" | "confirm";
+type PanelName = "settings" | "arsenal" | "codex" | "controls" | "changelog" | "credits" | "confirm";
 type SettingsTab = "game" | "video" | "audio" | "controls" | "touch";
 type CodexTab = "enemies" | "weapons" | "world";
 type UiDirection = "up" | "down" | "left" | "right";
@@ -40,6 +41,15 @@ const PANEL_TITLES: Record<Exclude<PanelName, "confirm">, string> = {
   arsenal: "ПРЕТОРСКИЙ АРСЕНАЛ",
   codex: "КОДЕКС",
   controls: "УПРАВЛЕНИЕ",
+  changelog: "ЧЕНДЖЛОГ",
+  credits: "СОЗДАТЕЛИ",
+};
+
+const CHANGE_LABELS: Record<ChangeKind, string> = {
+  feat: "НОВОЕ",
+  fix: "ИСПРАВЛЕНО",
+  content: "КОНТЕНТ",
+  docs: "ДОКУМЕНТЫ",
 };
 
 const CODEX_TABS: { id: CodexTab; label: string }[] = [
@@ -544,6 +554,8 @@ export class UI {
                 <button type="button" class="btn" data-panel="codex">КОДЕКС</button>
                 <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
                 <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
+                <button type="button" class="btn" data-panel="changelog">ЧЕНДЖЛОГ</button>
+                <button type="button" class="btn" data-panel="credits">СОЗДАТЕЛИ</button>
               </div>
             </nav>
             <div class="menu-meta">
@@ -566,6 +578,10 @@ export class UI {
               <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
               <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
               <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
+              <div class="modal__pair">
+                <button type="button" class="btn" data-panel="changelog">ЧЕНДЖЛОГ</button>
+                <button type="button" class="btn" data-panel="credits">СОЗДАТЕЛИ</button>
+              </div>
               <button type="button" class="btn" id="pause-restart">НАЧАТЬ АРЕНУ ЗАНОВО</button>
               <button type="button" class="btn btn--ghost" id="pause-menu">В ГЛАВНОЕ МЕНЮ</button>
             </div>
@@ -1040,6 +1056,12 @@ export class UI {
       case "controls":
         this.renderControlsPanel();
         break;
+      case "changelog":
+        this.renderChangelogPanel();
+        break;
+      case "credits":
+        this.renderCreditsPanel();
+        break;
       case "confirm":
         this.renderConfirmPanel();
         break;
@@ -1493,6 +1515,83 @@ export class UI {
             <div><h4>Интерфейс с геймпада</h4><p>D-pad или левый стик — переход по пунктам, A — выбрать/переключить, B — назад, LB/RB — вкладки настроек и кодекса. В настройках D-pad влево/вправо меняет значение слайдера, списка или переключателя. Start — пауза и возобновление.</p></div>
           </div>
         </div>
+      </div>`;
+  }
+
+  private renderChangelogPanel(): void {
+    const releases = CHANGELOG_RELEASES.map((release, index) => {
+      const changes = release.changes
+        .map(
+          (change) => `<li class="release-change release-change--${change.kind}">
+            <span class="release-tag release-tag--${change.kind}">${CHANGE_LABELS[change.kind]}</span>
+            <p>${esc(change.text)}</p>
+          </li>`,
+        )
+        .join("");
+      return `<article class="release-card ${index === 0 ? "release-card--latest" : ""}">
+        <header class="release-card__head">
+          <div>
+            <span class="kicker">${index === 0 ? "ТЕКУЩАЯ ВЕРСИЯ" : "РЕЛИЗ"}</span>
+            <h3>v${esc(release.version)} · ${esc(release.title)}</h3>
+          </div>
+          <time class="release-card__date" datetime="${esc(release.date)}">${esc(release.date)}</time>
+        </header>
+        <ul class="release-list">${changes}</ul>
+      </article>`;
+    }).join("");
+    this.panelShell.innerHTML = `
+      <div class="panel panel--changelog">
+        ${this.panelHeader("ИСТОРИЯ ОБНОВЛЕНИЙ", PANEL_TITLES.changelog)}
+        <p class="panel__lead">Ключевые изменения ETERNAL FRONTIER по версиям. Полная история проекта — в CHANGELOG.md.</p>
+        <div class="panel__body release-stack">${releases}</div>
+      </div>`;
+  }
+
+  private renderCreditsPanel(): void {
+    const c = CREDITS;
+    const links = c.creator.links
+      .map(
+        (link) =>
+          `<a class="credits-link" href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">${esc(link.label)} <span aria-hidden="true">↗</span></a>`,
+      )
+      .join("");
+    const tech = c.technologies
+      .map((item) => `<li><b>${esc(item.name)}</b><span>${esc(item.detail)}</span></li>`)
+      .join("");
+    const thanks = c.thanks.map((line) => `<li>${esc(line)}</li>`).join("");
+    this.panelShell.innerHTML = `
+      <div class="panel panel--credits">
+        ${this.panelHeader("АВТОРЫ И ТЕХНОЛОГИИ", PANEL_TITLES.credits)}
+        <div class="credits-hero">
+          <div class="credits-monogram" aria-hidden="true">D0R</div>
+          <div class="credits-hero__body">
+            <span class="kicker">СОЗДАТЕЛЬ ПРОЕКТА</span>
+            <h3>${esc(c.creator.name)} <em>${esc(c.creator.alias)}</em></h3>
+            <div class="credits-role">${esc(c.creator.role)}</div>
+            <p>${esc(c.creator.bio)}</p>
+            <div class="credits-links">${links}</div>
+          </div>
+        </div>
+        <div class="credits-grid">
+          <section class="credits-card credits-card--wide">
+            <h4>Технологии</h4>
+            <ul class="credits-tech">${tech}</ul>
+          </section>
+          <section class="credits-card">
+            <h4>Вдохновение</h4>
+            <p><b>${esc(c.inspiration.title)}</b><br /><span class="credits-muted">${esc(c.inspiration.owner)}</span></p>
+            <p class="credits-muted">${esc(c.inspiration.note)}</p>
+          </section>
+          <section class="credits-card">
+            <h4>Ассеты и звук</h4>
+            <p>${esc(c.assets)}</p>
+          </section>
+          <section class="credits-card credits-card--wide">
+            <h4>Благодарности</h4>
+            <ul class="credits-thanks">${thanks}</ul>
+          </section>
+        </div>
+        <p class="credits-footer">Версия ${esc(CHANGELOG_RELEASES[0]?.version ?? "")} · ETERNAL FRONTIER — фанатский проект. Тексты также лежат в CREDITS.md и CHANGELOG.md репозитория.</p>
       </div>`;
   }
 
@@ -2087,6 +2186,8 @@ export class UI {
         case "confirm":
           return firstEnabled("#confirm-yes") ?? this.gamepadFocusables(container)[0] ?? null;
         case "controls":
+        case "changelog":
+        case "credits":
           return firstEnabled("#panel-back") ?? this.gamepadFocusables(container)[0] ?? null;
       }
     }
