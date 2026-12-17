@@ -15,8 +15,10 @@ import {
   Vector3,
 } from "@babylonjs/core";
 import type { QualityLevel } from "../../core/Settings";
-import type { ArenaDef, ObstacleDef, ThemeName } from "../types";
+import type { ArenaDef, ObstacleDef, SkinDef, ThemeName } from "../types";
 import { createColorMaterial, MaterialLibrary, paletteFor } from "./Materials";
+import { createObstacleAsset } from "./ModelAssets";
+import { getActiveSkin, resolveSkinBiome } from "./Skins";
 import { getParticleTexture, getSkyTexture } from "./Textures";
 
 const PI = Math.PI;
@@ -88,9 +90,14 @@ export class ArenaRuntime {
   private readonly floaters: Floater[] = [];
   private readonly lights: { dispose(): void }[] = [];
   private readonly ownedMaterials: PBRMaterial[] = [];
+  private readonly importedRoots: TransformNode[] = [];
   private readonly library: MaterialLibrary;
   private readonly accentLight: PointLight;
   private readonly baseAccentIntensity: number;
+  private hemiLight: HemisphericLight | null = null;
+  private keyLight: DirectionalLight | null = null;
+  private fillLight: DirectionalLight | null = null;
+  private skyMaterial: PBRMaterial | null = null;
   private time = 0;
 
   constructor(
@@ -336,6 +343,32 @@ export class ArenaRuntime {
     this.accentLight.intensity = this.baseAccentIntensity * (0.86 + Math.sin(this.time * 5.3) * 0.08 + Math.sin(this.time * 11.7) * 0.06);
   }
 
+  /** Live theme switch: updates lighting, fog, sky, surface textures and bound object palette. */
+  applySkin(skin: SkinDef): void {
+    const palette = paletteFor(this.theme, skin);
+    this.scene.clearColor.set(palette.clearColor.r, palette.clearColor.g, palette.clearColor.b, 1);
+    this.scene.fogColor = palette.fogColor.clone();
+    this.scene.fogDensity = palette.fogDensity;
+    if (this.hemiLight) {
+      this.hemiLight.intensity = palette.hemiIntensity;
+      this.hemiLight.diffuse = palette.hemiSky.clone();
+      this.hemiLight.groundColor = palette.hemiGround.clone();
+    }
+    if (this.keyLight) {
+      this.keyLight.intensity = palette.keyIntensity;
+      this.keyLight.diffuse = palette.keyColor.clone();
+    }
+    if (this.fillLight) {
+      this.fillLight.intensity = palette.fillIntensity;
+      this.fillLight.diffuse = palette.fillColor.clone();
+    }
+    this.accentLight.diffuse = palette.accentColor.clone();
+    this.accentLight.specular = palette.accentColor.clone();
+    this.library.applySkin();
+    const biome = resolveSkinBiome(skin, this.theme);
+    if (this.skyMaterial) this.skyMaterial.albedoTexture = getSkyTexture(this.scene, biome.skyTheme, biome.grade);
+  }
+
   dispose(): void {
     for (const particle of this.particles) particle.dispose();
     this.particles.length = 0;
@@ -343,6 +376,8 @@ export class ArenaRuntime {
     this.lights.length = 0;
     this.shadow?.dispose();
     this.shadow = null;
+    for (const imported of this.importedRoots) imported.dispose(false, true);
+    this.importedRoots.length = 0;
     this.root.dispose(false, false);
     for (const material of this.ownedMaterials) material.dispose(false, false);
     this.ownedMaterials.length = 0;
@@ -395,6 +430,9 @@ export class ArenaRuntime {
     accentLight.range = Math.max(this.arena.width, this.arena.depth) * 1.25;
 
     this.lights.push(hemi, key, fill, accentLight);
+    this.hemiLight = hemi;
+    this.keyLight = key;
+    this.fillLight = fill;
 
     if (quality !== "low") {
       const generator = new ShadowGenerator(quality === "high" ? 1024 : 512, key);
@@ -418,13 +456,15 @@ export class ArenaRuntime {
     const floorMat = mats.get("floor", { uScale: arena.width / 4.2, vScale: arena.depth / 4.2 });
 
     // Sky dome: unlit PBR samples the procedural equirectangular sky as pure albedo.
+    const biome = resolveSkinBiome(getActiveSkin(), this.theme);
     const skyMat = new PBRMaterial(`skyMat_${this.theme}`, scene);
     skyMat.unlit = true;
-    skyMat.albedoTexture = getSkyTexture(scene, this.theme);
+    skyMat.albedoTexture = getSkyTexture(scene, biome.skyTheme, biome.grade);
     skyMat.albedoColor = Color3.White();
     skyMat.backFaceCulling = false;
     skyMat.fogEnabled = false;
     skyMat.disableDepthWrite = true;
+    this.skyMaterial = skyMat;
     this.ownedMaterials.push(skyMat);
     const sky = MeshBuilder.CreateSphere("skyDome", { diameter: 280, segments: 24, sideOrientation: Mesh.BACKSIDE }, scene);
     sky.material = skyMat;
@@ -527,6 +567,14 @@ export class ArenaRuntime {
   private buildObstacleVisual(def: ObstacleDef, accentMat: PBRMaterial): void {
     const mats = this.library;
     const { x, z, w, d, h } = def;
+    const skinAsset = getActiveSkin().models?.obstacles?.[def.kind];
+    if (skinAsset) {
+      const imported = createObstacleAsset(this.scene, this.root, skinAsset, { x, z, w, d, h });
+      if (imported) {
+        this.importedRoots.push(imported);
+        return;
+      }
+    }
     const prefix = `obstacle_${def.id ?? def.kind}_${Math.round(x)}_${Math.round(z)}`;
     switch (def.kind) {
       case "crate": {

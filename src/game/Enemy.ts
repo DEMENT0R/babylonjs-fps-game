@@ -355,6 +355,7 @@ export class Enemy {
     this.corpseTtl = this.def.boss ? 5.2 : 2.9;
     this.deathRollSign = Math.random() < 0.5 ? -1 : 1;
     this.hitFlash = 0;
+    this.model.animator?.stop();
     for (const entry of this.model.tint) {
       entry.material.emissiveColor.copyFrom(entry.baseEmissive);
     }
@@ -798,6 +799,19 @@ export class Enemy {
     const body = model.body;
     const flying = this.def.flying;
 
+    if (model.animator) {
+      const clip =
+        this.state === "stagger"
+          ? "stagger"
+          : this.state === "windup" || this.state === "charging"
+            ? "attack"
+            : this.state === "chase" && this.walkMoving > 0.06
+              ? "walk"
+              : "idle";
+      model.animator.play(clip);
+      return;
+    }
+
     const targetMove = this.state === "chase" || this.state === "charging" ? clamp(this.walkMoving, 0, 1) : 0;
     this.walkBlend += (targetMove - this.walkBlend) * Math.min(1, dt * 9);
 
@@ -902,6 +916,7 @@ export class Enemy {
   }
 
   dispose(): void {
+    this.model.animator?.dispose();
     this.model.root.dispose(false, true);
   }
 }

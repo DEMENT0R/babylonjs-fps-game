@@ -17,6 +17,8 @@ import { Player } from "../game/Player";
 import { ProjectileSystem } from "../game/Projectiles";
 import type { GameEventMap, UpgradeId, WeaponId } from "../game/types";
 import { buildArena, type ArenaRuntime } from "../game/world/ArenaBuilder";
+import { createHeroShowcase, modelAssets, type HeroShowcase } from "../game/world/ModelAssets";
+import { applySkinToScene, getActiveSkin, setActiveSkin } from "../game/world/Skins";
 import { WeaponSystem } from "../game/Weapons";
 import { UI } from "../ui/UI";
 import { shouldUseTouchControls } from "../ui/TouchControls";
@@ -79,6 +81,10 @@ export class Game {
   private fpsFrames = 0;
   private menuTime = 0;
   private expectPointerLock = true;
+  private desiredSkinId = "";
+  private skinToken = 0;
+  private skinPromise: Promise<void> = Promise.resolve();
+  private menuHero: HeroShowcase | null = null;
 
   private wheelSelectedId: WeaponId = "shotgun";
   private wheelAccumX = 0;
@@ -126,6 +132,12 @@ export class Game {
     this.camera.maxZ = 420;
     this.camera.fov = 1.1;
     this.scene.activeCamera = this.camera;
+
+    const initialSkin = CONTENT.skins.get(this.settings.value.skin);
+    this.desiredSkinId = initialSkin.id;
+    setActiveSkin(initialSkin);
+    onProgress?.(18, "Загрузка 3D-моделей темы…");
+    await modelAssets.preloadForSkin(this.scene, initialSkin);
 
     onProgress?.(28, "Сборка боевых систем…");
     await nextFrame();
@@ -219,7 +231,10 @@ export class Game {
     this.bus.on("arenaCleared", () => {
       if (this.state === "playing") this.handleArenaCleared();
     });
-    this.settings.subscribe(() => this.applySettings());
+    this.settings.subscribe(() => {
+      this.applySettings();
+      this.syncSkinFromSettings();
+    });
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("resize", this.onResize);
     document.addEventListener("pointerlockchange", this.onPointerLockChange);
@@ -243,6 +258,47 @@ export class Game {
     this.input.setAutoPointerLock(this.expectPointerLock);
     if (!this.expectPointerLock && this.input.pointerLocked) this.input.exitPointerLock();
     this.ui?.refreshTouchVisibility();
+  }
+
+  private syncSkinFromSettings(): void {
+    const desired = this.settings.value.skin;
+    if (desired === this.desiredSkinId) return;
+    this.desiredSkinId = desired;
+    this.skinPromise = this.applySkinSelection(desired);
+  }
+
+  /** Selects and persists a visual theme/skin. Preloads glTF assets before rebuilding visuals. */
+  async setSkin(id: string): Promise<void> {
+    if (!CONTENT.skins.has(id)) return;
+    if (this.settings.value.skin === id) {
+      await this.skinPromise;
+      return;
+    }
+    this.settings.set("skin", id);
+    await this.skinPromise;
+  }
+
+  private async applySkinSelection(id: string): Promise<void> {
+    const skin = CONTENT.skins.find(id);
+    if (!skin || !this.scene) return;
+    const token = ++this.skinToken;
+    setActiveSkin(skin);
+    await modelAssets.preloadForSkin(this.scene, skin);
+    if (token !== this.skinToken) return;
+    applySkinToScene(this.scene, skin);
+    if (this.state === "menu") {
+      this.buildMenuWorld();
+      return;
+    }
+    if (this.world) {
+      this.world.applySkin(skin);
+      if (this.state !== "playing") {
+        this.bus.emit("toast", {
+          text: `Тема «${skin.name}»: палитра и освещение обновлены. GLB-модели демонов и окружения появятся на следующей арене.`,
+          tone: "info",
+        });
+      }
+    }
   }
 
   private readonly onResize = (): void => {
@@ -285,7 +341,13 @@ export class Game {
     this.teardownArena();
     this.weapons.setViewmodelVisible(false);
     const arena = CONTENT.arenas.get("arena_foundry_yard");
-    this.world = buildArena(this.scene, arena, { quality: this.settings.value.quality });
+    const activeSkin = getActiveSkin();
+    // The close hero showcase orbit needs a clear centre; keep distant pillars/crates as backdrop.
+    const showcaseArena = activeSkin.models?.hero
+      ? { ...arena, obstacles: arena.obstacles.filter((obstacle) => Math.hypot(obstacle.x, obstacle.z) > 8.2) }
+      : arena;
+    this.world = buildArena(this.scene, showcaseArena, { quality: this.settings.value.quality });
+    this.menuHero = createHeroShowcase(this.scene, this.world.root, activeSkin);
     this.player.setWorld(null);
     this.menuTime = 0;
     this.audio.setAmbientTheme(arena.theme);
@@ -295,6 +357,24 @@ export class Game {
     this.menuTime += dt;
     if (!this.camera) return;
     if (!victory) {
+      if (this.menuHero) {
+        // Close orbit around the hero pedestal. Aim left of the hero along the camera-right
+        // vector so the hero always sits in the open right-hand side beside the menu panel.
+        const angle = this.menuTime * 0.065 + 0.35;
+        const radius = 7.1;
+        const heroX = 0;
+        const heroZ = 0.6;
+        const rightX = Math.cos(angle);
+        const rightZ = -Math.sin(angle);
+        const offset = 1.35;
+        this.camera.position.set(
+          heroX + Math.sin(angle) * radius,
+          4.05 + Math.sin(this.menuTime * 0.35) * 0.35,
+          heroZ + Math.cos(angle) * radius,
+        );
+        this.camera.setTarget(new Vector3(heroX + rightX * offset, 2.45, heroZ + rightZ * offset));
+        return;
+      }
       const angle = this.menuTime * 0.085 + 0.6;
       const radius = 14.2;
       this.camera.position.set(
@@ -321,6 +401,8 @@ export class Game {
     this.effects?.clear();
     this.projectiles?.clear();
     this.loot?.clear();
+    this.menuHero?.dispose();
+    this.menuHero = null;
     this.world?.dispose();
     this.world = null;
     this.player?.setWorld(null);

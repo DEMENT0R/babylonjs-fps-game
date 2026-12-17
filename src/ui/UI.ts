@@ -7,7 +7,7 @@ import { CHANGELOG_RELEASES, CREDITS, type ChangeKind } from "./about";
 import { shouldUseTouchControls, TouchControls } from "./TouchControls";
 
 type OverlayName = "none" | "menu" | "paused" | "dead" | "cleared" | "victory";
-type PanelName = "settings" | "arsenal" | "codex" | "controls" | "changelog" | "credits" | "confirm";
+type PanelName = "settings" | "arsenal" | "codex" | "skins" | "controls" | "changelog" | "credits" | "confirm";
 type SettingsTab = "game" | "video" | "audio" | "controls" | "touch";
 type CodexTab = "enemies" | "weapons" | "world";
 type UiDirection = "up" | "down" | "left" | "right";
@@ -40,6 +40,7 @@ const PANEL_TITLES: Record<Exclude<PanelName, "confirm">, string> = {
   settings: "НАСТРОЙКИ",
   arsenal: "ПРЕТОРСКИЙ АРСЕНАЛ",
   codex: "КОДЕКС",
+  skins: "ТЕМЫ И СКИНЫ",
   controls: "УПРАВЛЕНИЕ",
   changelog: "ЧЕНДЖЛОГ",
   credits: "СОЗДАТЕЛИ",
@@ -338,6 +339,7 @@ export class UI {
   private readonly panelShell: HTMLElement;
   private readonly menuContinue: HTMLButtonElement;
   private readonly menuProgress: HTMLElement;
+  private readonly menuSkin: HTMLElement;
 
   constructor(private readonly game: Game) {
     const host = document.querySelector<HTMLElement>("#app") ?? document.body;
@@ -401,6 +403,7 @@ export class UI {
     this.panelShell = this.el("panel-shell");
     this.menuContinue = this.el<HTMLButtonElement>("menu-continue");
     this.menuProgress = this.el("menu-progress");
+    this.menuSkin = this.el("menu-skin");
 
     this.buildWeaponChips();
     this.buildPips();
@@ -549,6 +552,7 @@ export class UI {
             <nav class="menu-nav">
               <button type="button" class="btn btn--primary" id="menu-continue">ПРОДОЛЖИТЬ ВТОРЖЕНИЕ</button>
               <button type="button" class="btn btn--hero" id="menu-new">НОВОЕ ВТОРЖЕНИЕ</button>
+              <button type="button" class="btn btn--skins" data-panel="skins">ТЕМЫ И СКИНЫ</button>
               <div class="menu-nav__row">
                 <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
                 <button type="button" class="btn" data-panel="codex">КОДЕКС</button>
@@ -561,6 +565,7 @@ export class UI {
             <div class="menu-meta">
               <span>BABYLON.JS · WEBGL</span>
               <span>ПРОЦЕДУРНАЯ ГРАФИКА И ЗВУК</span>
+              <span id="menu-skin">ТЕМА · КУЗНЕЧНЫЙ ЗАКАЛ</span>
               <span id="menu-progress">ПРОГРЕСС 0 / 6 АРЕН</span>
             </div>
           </div>
@@ -575,6 +580,7 @@ export class UI {
             <div class="modal__stats" id="pause-stats"></div>
             <div class="modal__actions">
               <button type="button" class="btn btn--primary" id="pause-resume">ПРОДОЛЖИТЬ</button>
+              <button type="button" class="btn btn--skins" data-panel="skins">ТЕМЫ И СКИНЫ</button>
               <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
               <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
               <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
@@ -721,6 +727,8 @@ export class UI {
     this.game.settings.subscribe(() => {
       this.applyVisualSettings();
       this.syncSettingsPanel();
+      this.refreshMainMenu();
+      if (this.panel === "skins") this.renderSkinsPanel();
     });
     this.game.save.subscribe(() => {
       this.refreshMainMenu();
@@ -801,6 +809,10 @@ export class UI {
         : "ПРОДОЛЖИТЬ НЕДОСТУПНО";
     if (this.menuContinue.textContent !== label) this.menuContinue.textContent = label;
     this.menuProgress.textContent = `ПРОГРЕСС ${completedCount} / ${total} АРЕН`;
+    const skinId = this.game.settings.value.skin;
+    const activeSkin = CONTENT.skins.has(skinId) ? CONTENT.skins.get(skinId) : CONTENT.skins.list()[0];
+    const skinLabel = `ТЕМА · ${activeSkin.name.toUpperCase()}`;
+    if (this.menuSkin.textContent !== skinLabel) this.menuSkin.textContent = skinLabel;
   }
 
   /** Called by Game when a playable arena starts. */
@@ -1053,6 +1065,9 @@ export class UI {
       case "codex":
         this.renderCodexPanel();
         break;
+      case "skins":
+        this.renderSkinsPanel();
+        break;
       case "controls":
         this.renderControlsPanel();
         break;
@@ -1099,11 +1114,22 @@ export class UI {
 
   private bindPanelDelegates(): void {
     this.panelShell.addEventListener("click", (event) => {
-      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-ptab],[data-codex-tab],[data-codex-id],[data-upgrade],#panel-back,#settings-reset,#confirm-yes,#confirm-no") : null;
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-skin],[data-ptab],[data-codex-tab],[data-codex-id],[data-upgrade],#panel-back,#settings-reset,#confirm-yes,#confirm-no") : null;
       if (!target) return;
       if (target.id === "panel-back") {
         this.click();
         this.closePanel();
+        return;
+      }
+      if (target.dataset.skin) {
+        const id = target.dataset.skin;
+        if (this.game.settings.value.skin === id) return;
+        this.click();
+        if (target instanceof HTMLButtonElement) target.disabled = true;
+        void this.game.setSkin(id).then(() => {
+          this.refreshMainMenu();
+          if (this.panel === "skins") this.renderSkinsPanel();
+        });
         return;
       }
       if (target.id === "confirm-yes") {
@@ -1216,6 +1242,9 @@ export class UI {
       case "crosshairColor":
         if (/^#[0-9a-fA-F]{6}$/.test(raw)) settings.set("crosshairColor", raw);
         break;
+      case "skin":
+        if (CONTENT.skins.has(raw)) void this.game.setSkin(raw);
+        break;
     }
     this.updateSettingOutput(key);
   }
@@ -1262,6 +1291,7 @@ export class UI {
       `;
     } else if (tab === "video") {
       body = `
+        ${selectRow("skin", "Тема / скин", "Палитра, текстуры и 3D-модели. Полное описание — в разделе «Темы и скины».", s.skin, CONTENT.skins.list().map((skin) => ({ value: skin.id, label: skin.name })))}
         ${selectRow("quality", "Качество графики", "Тени, частицы и постобработка. Тени применяются при следующей загрузке арены.", s.quality, [
           { value: "low", label: "Низкое — максимум FPS" },
           { value: "medium", label: "Среднее — баланс" },
@@ -1473,6 +1503,45 @@ export class UI {
         ${this.panelHeader("БАЗА ЗНАНИЙ", PANEL_TITLES.codex)}
         <div class="tabs" role="tablist">${tabs}</div>
         <div class="panel__body">${body}</div>
+      </div>`;
+  }
+
+  private renderSkinsPanel(): void {
+    const activeId = this.game.settings.value.skin;
+    const skins = CONTENT.skins.list();
+    const active = CONTENT.skins.has(activeId) ? CONTENT.skins.get(activeId) : skins[0];
+    const cards = skins
+      .map((skin) => {
+        const selected = skin.id === activeId;
+        const tags = skin.tags.map((tag) => `<span>${esc(tag)}</span>`).join("");
+        return `
+          <button type="button" class="skin-card ${selected ? "skin-card--active" : ""}" data-skin="${esc(skin.id)}"
+            style="--skin-accent:${skin.accent};--skin-from:${skin.preview[0]};--skin-to:${skin.preview[1]}">
+            <span class="skin-card__swatch" aria-hidden="true"><i></i></span>
+            <span class="skin-card__content">
+              <span class="skin-card__head">
+                <strong>${esc(skin.name)}</strong>
+                <em>${selected ? "АКТИВНА" : "ПРИМЕНИТЬ"}</em>
+              </span>
+              <span class="skin-card__tagline">${esc(skin.tagline)}</span>
+              <span class="skin-card__desc">${esc(skin.description)}</span>
+              <span class="skin-card__tags">${tags}</span>
+            </span>
+          </button>`;
+      })
+      .join("");
+    this.panelShell.innerHTML = `
+      <div class="panel panel--skins">
+        ${this.panelHeader("ВИЗУАЛЬНЫЕ НАБОРЫ", PANEL_TITLES.skins)}
+        <p class="panel__lead">Тема применяет палитру к существующим процедурным 3D-объектам, меняет цветокоррекцию текстур и освещение арен, а также может подключать новые glTF-модели героя, демонов и окружения.</p>
+        <div class="skins-active">
+          <span class="skins-active__dot" style="background:${active.accent}"></span>
+          <div><b>Активная тема: ${esc(active.name)}</b><span>${esc(active.tagline)}</span></div>
+        </div>
+        <div class="panel__body">
+          <div class="skin-grid">${cards}</div>
+          <p class="panel__note">Выбор сохраняется в настройках и применяется сразу. В главном меню сцена перестраивается с новыми моделями; в паузе палитра, освещение и текстуры обновляются мгновенно, а glTF-модели демонов и препятствий подключаются при следующей загрузке арены. Новые темы и GLB-ассеты добавляются через <code>SKINS</code> и <code>MODEL_ASSETS</code> в <code>content/skins.ts</code>; модели собираются скриптом <code>tools/blender/generate_models.py</code>.</p>
+        </div>
       </div>`;
   }
 
@@ -2175,6 +2244,13 @@ export class UI {
             firstEnabled(".tab--active") ??
             firstEnabled(".codex-entry--active") ??
             this.gamepadFocusables(container)[0] ??
+            null
+          );
+        case "skins":
+          return (
+            firstEnabled(".skin-card--active") ??
+            firstEnabled("[data-skin]") ??
+            firstEnabled("#panel-back") ??
             null
           );
         case "arsenal":

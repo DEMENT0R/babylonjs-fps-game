@@ -1,4 +1,112 @@
 export type ThemeName = "foundry" | "hell" | "throne";
+export type SkinMaterialRole =
+  | "flesh"
+  | "fleshDark"
+  | "fleshLight"
+  | "armor"
+  | "armorLight"
+  | "metal"
+  | "metalDark"
+  | "accent"
+  | "glow"
+  | "bone"
+  | "cloth"
+  | "dark"
+  | "wood";
+
+/** Optional color grade applied to procedural surface and sky canvases. */
+export interface SkinTextureGrade {
+  /** Hue rotation in degrees. */
+  hue?: number;
+  /** 1 = unchanged. */
+  saturation?: number;
+  /** 1 = unchanged. */
+  brightness?: number;
+  /** Optional multiply tint as #rrggbb. */
+  tint?: string;
+}
+
+export interface SkinArenaPalette {
+  clearColor?: string;
+  fogColor?: string;
+  fogDensity?: number;
+  hemiSky?: string;
+  hemiGround?: string;
+  hemiIntensity?: number;
+  keyColor?: string;
+  keyIntensity?: number;
+  fillColor?: string;
+  fillIntensity?: number;
+  accentColor?: string;
+  emberColor?: string;
+}
+
+export interface SkinBiomeOverride {
+  /** Base procedural texture painter to reuse for this biome. */
+  textureTheme?: ThemeName;
+  /** Sky painter to reuse for this biome. */
+  skyTheme?: ThemeName;
+  grade?: SkinTextureGrade;
+  palette?: SkinArenaPalette;
+}
+
+export interface SkinArenaOverride extends SkinBiomeOverride {
+  biomes?: Partial<Record<ThemeName, SkinBiomeOverride>>;
+}
+
+export interface SkinModelOverrides {
+  /** Animated hero model displayed on the menu showcase pedestal. */
+  hero?: string;
+  /** Demons replaced by glTF assets; omitted entries keep the procedural model. */
+  enemies?: Partial<Record<EnemyId, string>>;
+  /** A small subset of arena obstacles replaced by glTF props. */
+  obstacles?: Partial<Record<ObstacleKind, string>>;
+  /** Optional decorative props placed on both sides of the menu hero pedestal. */
+  showcaseProps?: string[];
+}
+
+export interface SkinDef {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  accent: string;
+  /** CSS gradient colors for the skins panel preview. */
+  preview: [string, string];
+  tags: string[];
+  /** Material role overrides for procedural and glTF materials. Undefined roles keep authored colors. */
+  palette: Partial<Record<SkinMaterialRole, string>>;
+  arena?: SkinArenaOverride;
+  models?: SkinModelOverrides;
+}
+
+export type ModelAssetCategory = "hero" | "enemy" | "obstacle" | "prop";
+
+export interface ModelAssetNodes {
+  torso?: string;
+  head?: string;
+  jaw?: string;
+  armL?: string;
+  armR?: string;
+  legL?: string;
+  legR?: string;
+}
+
+export type ModelClipName = "idle" | "walk" | "attack" | "stagger";
+
+export interface ModelAssetDef {
+  id: string;
+  name: string;
+  /** Public URL relative to the app base (GLB produced by tools/blender/generate_models.py). */
+  url: string;
+  category: ModelAssetCategory;
+  scale?: number;
+  rotationY?: number;
+  /** Semantic node names inside the glTF hierarchy. */
+  nodes?: ModelAssetNodes;
+  /** Semantic animation role -> glTF animation clip name. */
+  animations?: Partial<Record<ModelClipName, string>>;
+}
 export type AmmoType = "shells" | "bullets" | "cells" | "rockets";
 export type WeaponId = "shotgun" | "heavyCannon" | "plasma" | "superShotgun" | "rocket";
 export type WeaponViewModel = "shotgun" | "cannon" | "plasma" | "superShotgun" | "rocket";

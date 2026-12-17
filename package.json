@@ -1,7 +1,7 @@
 {
   "name": "eternal-frontier",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Doom Eternal-inspired browser arena FPS built with Babylon.js",
   "scripts": {
@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@babylonjs/core": "^8.56.2"
+    "@babylonjs/core": "^8.56.2",
+    "@babylonjs/loaders": "^8.56.2"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

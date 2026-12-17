@@ -15,6 +15,29 @@ export interface ChangelogRelease {
 /** In-game changelog. Keep in sync with CHANGELOG.md at the repository root. */
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
   {
+    version: "1.2.0",
+    date: "2026-12-18",
+    title: "Темы, скины и Blender-модели",
+    changes: [
+      {
+        kind: "feat",
+        text: "Добавлены темы и скины: палитра ролей перекрашивает существующие процедурные 3D-объекты, цветокоррекция меняет текстуры и небо, а выбор сохраняется в настройках.",
+      },
+      {
+        kind: "feat",
+        text: "Экран «Темы и скины» в главном меню и паузе, тема в настройках видео и активная тема в шапке меню.",
+      },
+      {
+        kind: "content",
+        text: "Тема «Перекованные» подключает авторские GLB из Blender: анимированного героя на подиуме, Импа, Рыцаря Ада, Какодемона и новое окружение. Тема «Криогенный разлом» показывает перекраску без новых моделей.",
+      },
+      {
+        kind: "fix",
+        text: "Добавлены следы попаданий на поверхностях, подпалины, пыль, искры и вылетающие гильзы с физикой.",
+      },
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-12-17",
     title: "Ченджлог и создатели",
@@ -112,11 +135,12 @@ export const CREDITS = {
     ] as CreditLink[],
   },
   technologies: [
-    { name: "Babylon.js 8", detail: "WebGL2-рендер, PBR-материалы, GlowLayer и постобработка" },
+    { name: "Babylon.js 8", detail: "WebGL2-рендер, PBR-материалы, GlowLayer, glTF-загрузчик и постобработка" },
     { name: "TypeScript + Vite", detail: "Типизация, сборка и статический деплой на GitHub Pages" },
+    { name: "Blender 5.3 + Python", detail: "Авторские GLB-модели и анимации: герой, демоны, окружение" },
     { name: "Web Audio API", detail: "Процедурные SFX, эмбиент и адаптивная музыка" },
     { name: "Gamepad API · Pointer Lock · Touch Events", detail: "Клавиатура и мышь, геймпады, тачскрин" },
-    { name: "Canvas 2D", detail: "Процедурные текстуры, normal/emissive-карты, иконки и декали" },
+    { name: "Canvas 2D", detail: "Процедурные текстуры, normal/emissive-карты, иконки, декали и цветокоррекция" },
   ] as CreditTech[],
   inspiration: {
     title: "DOOM Eternal",
@@ -124,7 +148,7 @@ export const CREDITS = {
     note: "ETERNAL FRONTIER — некоммерческий фанатский проект по мотивам DOOM Eternal. Он не связан с id Software, Bethesda или ZeniMax и не одобрен ими. Все названия и товарные знаки принадлежат их владельцам.",
   },
   assets:
-    "Модели, текстуры, освещение, эффекты крови, звук и музыка генерируются кодом. Внешние ассеты и оригинальные файлы DOOM Eternal не используются.",
+    "Текстуры, освещение, эффекты крови, звук и музыка генерируются кодом; GLB-модели тем собраны авторским скриптом для Blender. Сторонние ассеты и оригинальные файлы DOOM Eternal не используются.",
   thanks: [
     "id Software и Bethesda — за DOOM Eternal, вдохновивший этот проект.",
     "Команде Babylon.js — за открытый WebGL-движок и документацию.",

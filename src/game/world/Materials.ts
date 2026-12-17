@@ -1,5 +1,6 @@
 import { Color3, PBRMaterial, Scene, Texture } from "@babylonjs/core";
-import type { ThemeName } from "../types";
+import type { SkinDef, SkinMaterialRole, ThemeName } from "../types";
+import { bindColorMaterial, getActiveSkin, inferMaterialRole, resolveSkinBiome } from "./Skins";
 import { getSurfaceTextures, type SurfaceName } from "./Textures";
 
 export interface ThemePalette {
@@ -96,10 +97,17 @@ function themeSurfaceTuning(theme: ThemeName, surface: SurfaceName): { metallic:
   return { metallic: base.metallic, roughness: base.roughness };
 }
 
+interface SurfaceRecord {
+  material: PBRMaterial;
+  surface: SurfaceName;
+  options: SurfaceOptions;
+}
+
 /** Cache of textured PBR materials for a single arena build. */
 export class MaterialLibrary {
   private readonly cache = new Map<string, PBRMaterial>();
   private readonly all: PBRMaterial[] = [];
+  private readonly records: SurfaceRecord[] = [];
   private readonly ownedTextures: Texture[] = [];
   private uniqueCounter = 0;
 
@@ -118,9 +126,41 @@ export class MaterialLibrary {
       if (cached) return cached;
     }
 
-    const source = getSurfaceTextures(this.scene, this.theme, surface);
     const name = options.name ?? `mat_${surface}_${this.theme}_${(this.uniqueCounter += 1)}`;
     const material = new PBRMaterial(name, this.scene);
+    const tuning = themeSurfaceTuning(this.theme, surface);
+    material.metallic = options.metallic ?? tuning.metallic;
+    material.roughness = options.roughness ?? tuning.roughness;
+    material.albedoColor = Color3.White();
+    material.backFaceCulling = true;
+    material.maxSimultaneousLights = 4;
+    material.environmentIntensity = 0.5;
+    material.ambientColor = new Color3(0.16, 0.16, 0.16);
+
+    const record: SurfaceRecord = { material, surface, options };
+    this.records.push(record);
+    this.assignTextures(record);
+    this.all.push(material);
+    if (!unique) this.cache.set(key, material);
+    return material;
+  }
+
+  /** Rebuilds surface textures for the active skin (live theme switch). */
+  applySkin(): void {
+    for (const texture of this.ownedTextures) texture.dispose();
+    this.ownedTextures.length = 0;
+    for (const record of this.records) this.assignTextures(record);
+  }
+
+  private assignTextures(record: SurfaceRecord): void {
+    const { material, surface, options } = record;
+    const skin: SkinDef = getActiveSkin();
+    const biome = resolveSkinBiome(skin, this.theme);
+    const source = getSurfaceTextures(this.scene, biome.textureTheme, surface, biome.grade);
+    const uScale = options.uScale ?? 1;
+    const vScale = options.vScale ?? 1;
+    const name = material.name;
+
     const albedo = source.albedo.clone();
     albedo.name = `${name}_albedo`;
     albedo.uScale = uScale;
@@ -142,6 +182,8 @@ export class MaterialLibrary {
       material.bumpTexture = bump;
       material.bumpTexture.level = options.bumpLevel ?? SURFACE_DEFAULTS[surface].bump;
       this.ownedTextures.push(bump);
+    } else {
+      material.bumpTexture = null;
     }
 
     if (source.emissive) {
@@ -155,26 +197,18 @@ export class MaterialLibrary {
       material.emissiveColor = Color3.White();
       material.emissiveIntensity = options.emissiveIntensity ?? (surface === "lava" ? 2.8 : 1.5);
       this.ownedTextures.push(emissive);
+    } else {
+      material.emissiveTexture = null;
+      material.emissiveColor = Color3.Black();
+      material.emissiveIntensity = 1;
     }
-
-    const tuning = themeSurfaceTuning(this.theme, surface);
-    material.metallic = options.metallic ?? tuning.metallic;
-    material.roughness = options.roughness ?? tuning.roughness;
-    material.albedoColor = Color3.White();
-    material.backFaceCulling = true;
-    material.maxSimultaneousLights = 4;
-    material.environmentIntensity = 0.5;
-    material.ambientColor = new Color3(0.16, 0.16, 0.16);
-
-    this.all.push(material);
-    if (!unique) this.cache.set(key, material);
-    return material;
   }
 
   dispose(): void {
     for (const material of this.all) material.dispose(false, false);
     for (const texture of this.ownedTextures) texture.dispose();
     this.all.length = 0;
+    this.records.length = 0;
     this.ownedTextures.length = 0;
     this.cache.clear();
   }
@@ -189,6 +223,8 @@ export interface ColorMaterialOptions {
   alpha?: number;
   selfLit?: number;
   backFaceCulling?: boolean;
+  /** Semantic role used by skins to recolor this material; inferred from the name when omitted. */
+  role?: SkinMaterialRole;
 }
 
 /** Creates a unique untextured PBR material (for models, pickups, effects). */
@@ -200,16 +236,19 @@ export function createColorMaterial(
 ): PBRMaterial {
   const material = new PBRMaterial(name, scene);
   const albedo = Color3.FromHexString(color);
-  material.albedoColor = albedo;
+  const emissiveHex = options.emissive;
+  const explicitEmissive = emissiveHex !== undefined;
+  const baseEmissive = explicitEmissive ? Color3.FromHexString(emissiveHex) : albedo.clone();
+  const selfLit = options.selfLit ?? 0.09;
+  material.albedoColor = albedo.clone();
   material.metallic = options.metallic ?? 0.25;
   material.roughness = options.roughness ?? 0.55;
   material.backFaceCulling = options.backFaceCulling ?? true;
   material.maxSimultaneousLights = 4;
-  if (options.emissive) {
-    material.emissiveColor = Color3.FromHexString(options.emissive);
+  if (explicitEmissive) {
+    material.emissiveColor = baseEmissive.clone();
     material.emissiveIntensity = options.emissiveIntensity ?? 1.8;
   } else {
-    const selfLit = options.selfLit ?? 0.09;
     material.emissiveColor = albedo.scale(selfLit);
     material.emissiveIntensity = 1;
   }
@@ -219,10 +258,28 @@ export function createColorMaterial(
     material.backFaceCulling = false;
     material.needDepthPrePass = true;
   }
+  const role = inferMaterialRole(name, { role: options.role, emissive: explicitEmissive });
+  bindColorMaterial(material, role, albedo, explicitEmissive, baseEmissive, selfLit);
   return material;
 }
 
-/** Shared palette lookup helper. */
-export function paletteFor(theme: ThemeName): ThemePalette {
-  return THEME_PALETTES[theme];
+/** Shared palette lookup helper with the active skin's arena/biome overrides applied. */
+export function paletteFor(theme: ThemeName, skin: SkinDef = getActiveSkin()): ThemePalette {
+  const base = THEME_PALETTES[theme];
+  const override = resolveSkinBiome(skin, theme).palette;
+  if (!override) return base;
+  return {
+    clearColor: override.clearColor ? Color3.FromHexString(override.clearColor) : base.clearColor,
+    fogColor: override.fogColor ? Color3.FromHexString(override.fogColor) : base.fogColor,
+    fogDensity: override.fogDensity ?? base.fogDensity,
+    hemiSky: override.hemiSky ? Color3.FromHexString(override.hemiSky) : base.hemiSky,
+    hemiGround: override.hemiGround ? Color3.FromHexString(override.hemiGround) : base.hemiGround,
+    hemiIntensity: override.hemiIntensity ?? base.hemiIntensity,
+    keyColor: override.keyColor ? Color3.FromHexString(override.keyColor) : base.keyColor,
+    keyIntensity: override.keyIntensity ?? base.keyIntensity,
+    fillColor: override.fillColor ? Color3.FromHexString(override.fillColor) : base.fillColor,
+    fillIntensity: override.fillIntensity ?? base.fillIntensity,
+    accentColor: override.accentColor ? Color3.FromHexString(override.accentColor) : base.accentColor,
+    emberColor: override.emberColor ? Color3.FromHexString(override.emberColor) : base.emberColor,
+  };
 }

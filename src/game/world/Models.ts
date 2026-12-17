@@ -1,11 +1,19 @@
 import { Color3, Mesh, MeshBuilder, PBRMaterial, Scene, TransformNode } from "@babylonjs/core";
-import type { EnemyDef, ItemDef } from "../types";
+import type { EnemyDef, ItemDef, ModelClipName } from "../types";
 import { createColorMaterial, type ColorMaterialOptions } from "./Materials";
+import { createEnemyAssetModel } from "./ModelAssets";
+import { getActiveSkin } from "./Skins";
 
 export interface TintEntry {
   material: PBRMaterial;
   baseEmissive: Color3;
   baseIntensity: number;
+}
+
+export interface EnemyModelAnimator {
+  play(clip: ModelClipName): void;
+  stop(): void;
+  dispose(): void;
 }
 
 export interface EnemyModel {
@@ -21,6 +29,8 @@ export interface EnemyModel {
   /** Meshes belonging to destroyable weak points, keyed by WeakPointDef.id. */
   weakMeshes: Record<string, Mesh[]>;
   height: number;
+  /** When present, limbs are driven by baked glTF clips instead of procedural swings. */
+  animator?: EnemyModelAnimator;
 }
 
 export interface VegaModel {
@@ -661,6 +671,11 @@ function buildTyrant(scene: Scene, kit: ModelKit, mats: MaterialBag): EnemyModel
 }
 
 export function createEnemyModel(scene: Scene, def: EnemyDef): EnemyModel {
+  const assetId = getActiveSkin().models?.enemies?.[def.id];
+  if (assetId) {
+    const imported = createEnemyAssetModel(scene, def, assetId);
+    if (imported) return imported;
+  }
   const kit = new ModelKit(scene);
   const mats = createMaterialBag(scene);
   switch (def.id) {

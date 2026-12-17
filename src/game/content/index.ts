@@ -5,8 +5,10 @@ import type {
   EnemyDef,
   ItemDef,
   MissionDef,
+  ModelAssetDef,
   NpcDef,
   QuestDef,
+  SkinDef,
   UpgradeDef,
   WeaponDef,
 } from "../types";
@@ -15,6 +17,7 @@ import { ENEMIES } from "./enemies";
 import { ITEMS } from "./items";
 import { NPCS } from "./npcs";
 import { QUESTS } from "./quests";
+import { DEFAULT_SKIN_ID, MODEL_ASSETS, SKINS } from "./skins";
 import { UPGRADES } from "./upgrades";
 import { AMMO_DEFS, WEAPONS } from "./weapons";
 
@@ -30,6 +33,8 @@ export interface ContentIndex {
   quests: ContentRegistry<QuestDef>;
   missions: ContentRegistry<MissionDef>;
   arenas: ContentRegistry<ArenaDef>;
+  skins: ContentRegistry<SkinDef>;
+  modelAssets: ContentRegistry<ModelAssetDef>;
   /** Global order of arenas across missions; save.arenaIndex indexes into this list. */
   arenaOrder: ArenaDef[];
   validate(): void;
@@ -48,6 +53,8 @@ export function createContent(): ContentIndex {
   const missions = new ContentRegistry<MissionDef>("missions", MISSIONS);
   const arenas = new ContentRegistry<ArenaDef>("arenas");
   const arenaOrder: ArenaDef[] = [];
+  const skins = new ContentRegistry<SkinDef>("skins", SKINS);
+  const modelAssets = new ContentRegistry<ModelAssetDef>("modelAssets", MODEL_ASSETS);
 
   for (const mission of missions.list()) {
     for (const arena of mission.arenas) {
@@ -81,6 +88,8 @@ export function createContent(): ContentIndex {
     missions,
     arenas,
     arenaOrder,
+    skins,
+    modelAssets,
     validate() {
       const slots = new Set<number>();
       for (const weapon of weapons.list()) {
@@ -122,6 +131,48 @@ export function createContent(): ContentIndex {
           throw new Error(`content: quest "${quest.id}" references unknown arena "${quest.arenaId}"`);
         }
       }
+      const hexColor = /^#[0-9a-fA-F]{6}$/;
+      const themes: Record<string, true> = { foundry: true, hell: true, throne: true };
+      for (const asset of modelAssets.list()) {
+        if (!/^assets\/models\/[a-z0-9_-]+\.glb$/i.test(asset.url)) {
+          throw new Error(`content: model asset "${asset.id}" has invalid url "${asset.url}"`);
+        }
+      }
+      for (const skin of skins.list()) {
+        if (!hexColor.test(skin.accent)) throw new Error(`content: skin "${skin.id}" has invalid accent`);
+        for (const color of skin.preview) {
+          if (!hexColor.test(color)) throw new Error(`content: skin "${skin.id}" has invalid preview color`);
+        }
+        for (const [role, color] of Object.entries(skin.palette)) {
+          if (!color || !hexColor.test(color)) throw new Error(`content: skin "${skin.id}" has invalid ${role} color`);
+        }
+        const override = skin.arena;
+        const checkBiome = (biome: NonNullable<typeof override>, label: string): void => {
+          if (biome.textureTheme && !themes[biome.textureTheme]) throw new Error(`content: skin "${skin.id}" ${label} has invalid textureTheme`);
+          if (biome.skyTheme && !themes[biome.skyTheme]) throw new Error(`content: skin "${skin.id}" ${label} has invalid skyTheme`);
+          if (biome.grade?.tint && !hexColor.test(biome.grade.tint)) throw new Error(`content: skin "${skin.id}" ${label} has invalid grade tint`);
+          for (const [key, value] of Object.entries(biome.palette ?? {})) {
+            if (typeof value === "string" && !hexColor.test(value)) {
+              throw new Error(`content: skin "${skin.id}" ${label} has invalid palette.${key}`);
+            }
+          }
+        };
+        if (override) {
+          checkBiome(override, "arena");
+          for (const [theme, biome] of Object.entries(override.biomes ?? {})) {
+            if (biome) checkBiome(biome, `biomes.${theme}`);
+          }
+        }
+        const refs = new Set<string>();
+        if (skin.models?.hero) refs.add(skin.models.hero);
+        for (const id of Object.values(skin.models?.enemies ?? {})) if (id) refs.add(id);
+        for (const id of Object.values(skin.models?.obstacles ?? {})) if (id) refs.add(id);
+        for (const id of skin.models?.showcaseProps ?? []) refs.add(id);
+        for (const ref of refs) {
+          if (!modelAssets.has(ref)) throw new Error(`content: skin "${skin.id}" references unknown model asset "${ref}"`);
+        }
+      }
+      if (!skins.has(DEFAULT_SKIN_ID)) throw new Error(`content: default skin "${DEFAULT_SKIN_ID}" is not registered`);
     },
     arenaIndex(id: string) {
       const position = arenaOrder.findIndex((arena) => arena.id === id);

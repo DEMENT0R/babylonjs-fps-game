@@ -1,5 +1,5 @@
 import { Scene, Texture } from "@babylonjs/core";
-import type { ThemeName } from "../types";
+import type { SkinTextureGrade, ThemeName } from "../types";
 
 export type SurfaceName = "floor" | "wall" | "rock" | "metal" | "trim" | "lava" | "flesh" | "bone";
 export type ParticleTextureKind = "glow" | "spark" | "smoke" | "blood";
@@ -98,6 +98,57 @@ function hexToRgb(hex: string): Rgb {
 function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
   const k = Math.min(1, Math.max(0, t));
   return { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k };
+}
+
+function gradeKey(grade: SkinTextureGrade | undefined): string {
+  if (!grade) return "";
+  return `${grade.hue ?? 0}|${grade.saturation ?? 1}|${grade.brightness ?? 1}|${grade.tint ?? ""}`;
+}
+
+/** Applies a fast HSV-style color grade to a procedural canvas (cached per skin). */
+function applyGrade(canvas: HTMLCanvasElement, grade: SkinTextureGrade | undefined): HTMLCanvasElement {
+  if (!grade) return canvas;
+  const hue = grade.hue ?? 0;
+  const saturation = grade.saturation ?? 1;
+  const brightness = grade.brightness ?? 1;
+  const tint = grade.tint ? hexToRgb(grade.tint) : null;
+  if (hue === 0 && saturation === 1 && brightness === 1 && !tint) return canvas;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = image.data;
+  const rad = (hue * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const m00 = 0.213 + cos * 0.787 - sin * 0.213;
+  const m01 = 0.715 - cos * 0.715 - sin * 0.715;
+  const m02 = 0.072 - cos * 0.072 + sin * 0.928;
+  const m10 = 0.213 - cos * 0.213 + sin * 0.143;
+  const m11 = 0.715 + cos * 0.285 + sin * 0.14;
+  const m12 = 0.072 - cos * 0.072 - sin * 0.283;
+  const m20 = 0.213 - cos * 0.213 - sin * 0.787;
+  const m21 = 0.715 - cos * 0.715 + sin * 0.715;
+  const m22 = 0.072 + cos * 0.928 + sin * 0.072;
+  const tr = tint ? tint.r / 255 : 1;
+  const tg = tint ? tint.g / 255 : 1;
+  const tb = tint ? tint.b / 255 : 1;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    let nr = m00 * r + m01 * g + m02 * b;
+    let ng = m10 * r + m11 * g + m12 * b;
+    let nb = m20 * r + m21 * g + m22 * b;
+    const lum = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
+    nr = (lum + (nr - lum) * saturation) * brightness * tr;
+    ng = (lum + (ng - lum) * saturation) * brightness * tg;
+    nb = (lum + (nb - lum) * saturation) * brightness * tb;
+    data[i] = nr < 0 ? 0 : nr > 255 ? 255 : nr;
+    data[i + 1] = ng < 0 ? 0 : ng > 255 ? 255 : ng;
+    data[i + 2] = nb < 0 ? 0 : nb > 255 ? 255 : nb;
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
 }
 
 function rgba(color: Rgb, alpha = 1): string {
@@ -862,22 +913,28 @@ function drawEmissive(theme: ThemeName, surface: SurfaceName, size: number): HTM
 const SURFACE_CACHE = new WeakMap<Scene, Map<string, SurfaceTextures>>();
 const MISC_CACHE = new WeakMap<Scene, Map<string, Texture>>();
 
-export function getSurfaceTextures(scene: Scene, theme: ThemeName, surface: SurfaceName): SurfaceTextures {
+export function getSurfaceTextures(
+  scene: Scene,
+  theme: ThemeName,
+  surface: SurfaceName,
+  grade?: SkinTextureGrade,
+): SurfaceTextures {
   let cache = SURFACE_CACHE.get(scene);
   if (!cache) {
     cache = new Map();
     SURFACE_CACHE.set(scene, cache);
   }
-  const key = `${theme}:${surface}`;
+  const gradeSuffix = grade ? `:${gradeKey(grade)}` : "";
+  const key = `${theme}:${surface}${gradeSuffix}`;
   const existing = cache.get(key);
   if (existing) return existing;
 
   const size = 512;
-  const albedo = toTexture(scene, key + ":albedo", drawAlbedo(theme, surface, size), true);
+  const albedo = toTexture(scene, key + ":albedo", applyGrade(drawAlbedo(theme, surface, size), grade), true);
   const normalCanvas = makeNormalCanvas(surface, theme, 256, 1000 + theme.length * 97 + surface.length * 31);
   const bump = toTexture(scene, key + ":normal", normalCanvas, false);
   const emissiveCanvas = drawEmissive(theme, surface, 512);
-  const emissive = emissiveCanvas ? toTexture(scene, key + ":emissive", emissiveCanvas, true) : undefined;
+  const emissive = emissiveCanvas ? toTexture(scene, key + ":emissive", applyGrade(emissiveCanvas, grade), true) : undefined;
   const result: SurfaceTextures = { albedo, bump, emissive };
   cache.set(key, result);
   return result;
@@ -1072,16 +1129,16 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
   return canvas;
 }
 
-export function getSkyTexture(scene: Scene, theme: ThemeName): Texture {
+export function getSkyTexture(scene: Scene, theme: ThemeName, grade?: SkinTextureGrade): Texture {
   let cache = MISC_CACHE.get(scene);
   if (!cache) {
     cache = new Map();
     MISC_CACHE.set(scene, cache);
   }
-  const key = `sky:${theme}`;
+  const key = `sky:${theme}:${gradeKey(grade)}`;
   const existing = cache.get(key);
   if (existing) return existing;
-  const texture = toTexture(scene, key, drawSky(theme), true);
+  const texture = toTexture(scene, key, applyGrade(drawSky(theme), grade), true);
   texture.wrapV = Texture.CLAMP_ADDRESSMODE;
   cache.set(key, texture);
   return texture;

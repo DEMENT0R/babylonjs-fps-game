@@ -130,16 +130,16 @@ function createMats(scene: Scene, prefix: string, glowColor: string): GunMats {
   const mat = (name: string, color: string, options: ColorMaterialOptions): PBRMaterial =>
     createColorMaterial(scene, `${prefix}_${name}`, color, options.selfLit !== undefined ? { ...options, selfLit: options.selfLit * 0.25 } : options);
   return {
-    steel: mat("steel", "#303a42", { metallic: 0.82, roughness: 0.34, selfLit: 0.22 }),
-    dark: mat("dark", "#151a1f", { metallic: 0.72, roughness: 0.42, selfLit: 0.18 }),
-    black: mat("black", "#0c0f12", { metallic: 0.58, roughness: 0.5, selfLit: 0.14 }),
-    wood: mat("wood", "#4f2a18", { metallic: 0.08, roughness: 0.52, selfLit: 0.22 }),
-    suit: mat("suit", "#223a2f", { metallic: 0.42, roughness: 0.52, selfLit: 0.2 }),
-    glove: mat("glove", "#131a17", { metallic: 0.2, roughness: 0.72, selfLit: 0.15 }),
-    strap: mat("strap", "#b45f1c", { metallic: 0.35, roughness: 0.5, selfLit: 0.24 }),
-    glow: mat("glow", glowColor, { emissive: glowColor, emissiveIntensity: 2.8, metallic: 0.2, roughness: 0.25 }),
-    accent: mat("accent", "#c97624", { metallic: 0.55, roughness: 0.45, selfLit: 0.24 }),
-    flash: mat("flash", "#ffd27a", { emissive: "#ffb24a", emissiveIntensity: 4.2, metallic: 0, roughness: 0.5 }),
+    steel: mat("steel", "#303a42", { role: "metal", metallic: 0.82, roughness: 0.34, selfLit: 0.22 }),
+    dark: mat("dark", "#151a1f", { role: "metalDark", metallic: 0.72, roughness: 0.42, selfLit: 0.18 }),
+    black: mat("black", "#0c0f12", { role: "dark", metallic: 0.58, roughness: 0.5, selfLit: 0.14 }),
+    wood: mat("wood", "#4f2a18", { role: "wood", metallic: 0.08, roughness: 0.52, selfLit: 0.22 }),
+    suit: mat("suit", "#223a2f", { role: "cloth", metallic: 0.42, roughness: 0.52, selfLit: 0.2 }),
+    glove: mat("glove", "#131a17", { role: "cloth", metallic: 0.2, roughness: 0.72, selfLit: 0.15 }),
+    strap: mat("strap", "#b45f1c", { role: "accent", metallic: 0.35, roughness: 0.5, selfLit: 0.24 }),
+    glow: mat("glow", glowColor, { role: "glow", emissive: glowColor, emissiveIntensity: 2.8, metallic: 0.2, roughness: 0.25 }),
+    accent: mat("accent", "#c97624", { role: "accent", metallic: 0.55, roughness: 0.45, selfLit: 0.24 }),
+    flash: mat("flash", "#ffd27a", { role: "glow", emissive: "#ffb24a", emissiveIntensity: 4.2, metallic: 0, roughness: 0.5 }),
   };
 }
 
@@ -277,6 +277,7 @@ function buildSuperShotgun(kit: GunKit, m: GunMats): WeaponModel {
 function buildRocket(kit: GunKit, m: GunMats): WeaponModel {
   const root = new TransformNode("vm_rocket", kit.scene);
   const tube = createColorMaterial(kit.scene, "vm_rocket_olive", "#4b5442", {
+    role: "metalDark",
     metallic: 0.62,
     roughness: 0.48,
     selfLit: 0.2,

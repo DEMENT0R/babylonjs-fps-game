@@ -2106,6 +2106,208 @@ kbd {
   color: var(--muted);
 }
 
+/* Themes / skins */
+.btn--skins {
+  border-color: rgba(110, 235, 255, 0.42);
+  background: linear-gradient(92deg, rgba(24, 58, 72, 0.72), rgba(48, 38, 24, 0.72));
+  color: #e9fbff;
+}
+
+.btn--skins:hover:not(:disabled) {
+  border-color: rgba(150, 245, 255, 0.9);
+  background: linear-gradient(92deg, rgba(32, 82, 100, 0.9), rgba(78, 54, 28, 0.9));
+  color: #fff;
+}
+
+.skins-active {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  margin-bottom: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border-left: 2px solid var(--line-strong);
+}
+
+.skins-active__dot {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: 0 0 16px currentColor;
+}
+
+.skins-active div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.skins-active b {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.07em;
+  color: #fff;
+  text-transform: uppercase;
+}
+
+.skins-active span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.skin-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  text-align: left;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.skin-card:hover:not(:disabled),
+.skin-card.gp-focus {
+  border-color: var(--skin-accent);
+  background: rgba(255, 255, 255, 0.06);
+  transform: translateY(-2px);
+}
+
+.skin-card:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+
+.skin-card--active {
+  border-color: var(--skin-accent);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.025));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.skin-card__swatch {
+  position: relative;
+  display: block;
+  height: 86px;
+  overflow: hidden;
+  background: linear-gradient(135deg, var(--skin-from), var(--skin-to));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+
+.skin-card__swatch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(120deg, transparent 0 42%, rgba(255, 255, 255, 0.18) 42% 43%, transparent 43% 100%),
+    repeating-linear-gradient(0deg, transparent 0 9px, rgba(0, 0, 0, 0.17) 9px 10px);
+}
+
+.skin-card__swatch i {
+  position: absolute;
+  right: 18px;
+  bottom: -26px;
+  width: 76px;
+  height: 76px;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  box-shadow: 0 0 0 8px rgba(0, 0, 0, 0.14), 0 0 0 10px rgba(255, 255, 255, 0.25);
+}
+
+.skin-card__content {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.skin-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skin-card__head strong {
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 1.05;
+  letter-spacing: 0.03em;
+  color: #fff;
+  text-transform: uppercase;
+}
+
+.skin-card__head em {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: 0.1em;
+  color: var(--skin-accent);
+  border: 1px solid currentColor;
+}
+
+.skin-card__tagline {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  color: var(--skin-accent);
+  text-transform: uppercase;
+}
+
+.skin-card__desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d3c4b2;
+}
+
+.skin-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.skin-card__tags span {
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.panel--skins code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #ffd9a8;
+}
+
+@media (max-width: 900px) {
+  .skin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .skin-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .tabs {
   display: flex;
   flex-wrap: wrap;
