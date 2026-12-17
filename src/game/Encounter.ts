@@ -654,7 +654,7 @@ export class EncounterSystem {
     sprayDir.normalize();
     const wallHit = this.world?.raycast(center, sprayDir, 10.5);
     if (wallHit) {
-      const normal = new Vector3(-sprayDir.x, 0, -sprayDir.z);
+      const normal = new Vector3(wallHit.nx, wallHit.ny, wallHit.nz);
       if (normal.lengthSquared() < 0.05) normal.set(0, 1, 0);
       normal.normalize();
       effects.bloodDecal(

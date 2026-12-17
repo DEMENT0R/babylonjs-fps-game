@@ -3,6 +3,7 @@ import type { ThemeName } from "../types";
 
 export type SurfaceName = "floor" | "wall" | "rock" | "metal" | "trim" | "lava" | "flesh" | "bone";
 export type ParticleTextureKind = "glow" | "spark" | "smoke" | "blood";
+export type ImpactDecalKind = "bullet" | "scorch";
 
 export interface SurfaceTextures {
   albedo: Texture;
@@ -1211,6 +1212,155 @@ export function getBloodDecalTexture(scene: Scene, variant = 0): Texture {
   const existing = cache.get(key);
   if (existing) return existing;
   const texture = toTexture(scene, key, drawBloodDecal(index), true);
+  texture.hasAlpha = true;
+  texture.wrapU = Texture.CLAMP_ADDRESSMODE;
+  texture.wrapV = Texture.CLAMP_ADDRESSMODE;
+  cache.set(key, texture);
+  return texture;
+}
+
+function drawBulletDecal(variant: number): HTMLCanvasElement {
+  const size = 128;
+  const canvas = makeCanvas(size);
+  const ctx = canvas.getContext("2d")!;
+  const rand = mulberry32(0xb011e7 + variant * 7919);
+  const cx = 64;
+  const cy = 64;
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft scorch halo around the crater.
+  const halo = ctx.createRadialGradient(cx, cy, 14, cx, cy, 63);
+  halo.addColorStop(0, "rgba(14,11,9,0.5)");
+  halo.addColorStop(0.5, "rgba(18,14,11,0.28)");
+  halo.addColorStop(1, "rgba(20,16,13,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 63, 0, Math.PI * 2);
+  ctx.fill();
+
+  const blob = (radiusMin: number, radiusMax: number, points: number): [number, number][] => {
+    const out: [number, number][] = [];
+    const phase = rand() * Math.PI * 2;
+    for (let i = 0; i < points; i++) {
+      const angle = phase + (i / points) * Math.PI * 2;
+      const r = radiusMin + rand() * (radiusMax - radiusMin);
+      out.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r]);
+    }
+    return out;
+  };
+  const tracePolygon = (points: [number, number][]): void => {
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) ctx.lineTo(points[i][0], points[i][1]);
+    ctx.closePath();
+  };
+
+  // Chipped metal rim (kept mid-dark so the unlit decal does not bloom).
+  const rim = blob(38, 52, 11);
+  tracePolygon(rim);
+  ctx.fillStyle = "rgba(92,84,74,0.9)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(16,13,11,0.78)";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Radial cracks through the rim.
+  const cracks = 5 + (variant % 3);
+  ctx.strokeStyle = "rgba(8,7,6,0.82)";
+  ctx.lineCap = "round";
+  for (let i = 0; i < cracks; i++) {
+    const angle = rand() * Math.PI * 2;
+    const inner = 16 + rand() * 10;
+    const outer = 54 + rand() * 9;
+    ctx.lineWidth = 1.4 + rand() * 2.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+    const mid = (inner + outer) * 0.5;
+    const bend = (rand() - 0.5) * 0.35;
+    ctx.lineTo(cx + Math.cos(angle + bend) * mid, cy + Math.sin(angle + bend) * mid);
+    ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+    ctx.stroke();
+  }
+
+  // Deep entry hole.
+  const hole = blob(20, 30, 9);
+  tracePolygon(hole);
+  ctx.fillStyle = "rgba(2,2,3,0.98)";
+  ctx.fill();
+
+  // Chipped flecks on the upper-left rim.
+  ctx.fillStyle = "rgba(132,122,106,0.6)";
+  for (let i = 0; i < 6; i++) {
+    const angle = Math.PI * (0.7 + rand() * 0.95);
+    const radius = 38 + rand() * 12;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius, 1.5 + rand() * 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return canvas;
+}
+
+function drawScorchDecal(variant: number): HTMLCanvasElement {
+  const size = 128;
+  const canvas = makeCanvas(size);
+  const ctx = canvas.getContext("2d")!;
+  const rand = mulberry32(0x5c07c4 + variant * 6151);
+  const cx = 64;
+  const cy = 64;
+  ctx.clearRect(0, 0, size, size);
+
+  // White alpha mask: flat blobs for an irregular burn, feathered by a radial falloff.
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  const lobes = 11 + variant;
+  for (let i = 0; i < lobes; i++) {
+    const angle = (i / lobes) * Math.PI * 2 + rand() * 0.7;
+    const dist = rand() * 18;
+    const radius = 10 + rand() * 18;
+    ctx.globalAlpha = 0.32 + rand() * 0.42;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Soot streaks around the rim.
+  ctx.strokeStyle = "rgba(255,255,255,0.5)";
+  for (let i = 0; i < 9; i++) {
+    const angle = rand() * Math.PI * 2;
+    const inner = 24 + rand() * 12;
+    const outer = 42 + rand() * 20;
+    ctx.lineWidth = 1.5 + rand() * 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+    ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+    ctx.stroke();
+  }
+
+  // Fade edges so the decal never shows a hard square border.
+  const fade = ctx.createRadialGradient(cx, cy, 28, cx, cy, 63);
+  fade.addColorStop(0, "rgba(0,0,0,0)");
+  fade.addColorStop(1, "rgba(0,0,0,1)");
+  ctx.globalCompositeOperation = "destination-out";
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = "source-over";
+  return canvas;
+}
+
+/** Procedural alpha-masked decals for bullet impacts and explosion/plasma scorch marks. */
+export function getImpactDecalTexture(scene: Scene, kind: ImpactDecalKind, variant = 0): Texture {
+  let cache = MISC_CACHE.get(scene);
+  if (!cache) {
+    cache = new Map();
+    MISC_CACHE.set(scene, cache);
+  }
+  const count = kind === "bullet" ? 4 : 3;
+  const index = ((Math.floor(variant) % count) + count) % count;
+  const key = `impactDecal:${kind}:${index}`;
+  const existing = cache.get(key);
+  if (existing) return existing;
+  const canvas = kind === "bullet" ? drawBulletDecal(index) : drawScorchDecal(index);
+  const texture = toTexture(scene, key, canvas, true);
   texture.hasAlpha = true;
   texture.wrapU = Texture.CLAMP_ADDRESSMODE;
   texture.wrapV = Texture.CLAMP_ADDRESSMODE;

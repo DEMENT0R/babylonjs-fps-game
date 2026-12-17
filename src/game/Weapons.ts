@@ -21,6 +21,7 @@ import { createWeaponModel, type WeaponModel } from "./world/WeaponModels";
 import type { GameEventMap } from "./types";
 
 const DEG = Math.PI / 180;
+const UP = new Vector3(0, 1, 0);
 const MUZZLE_FLASH_TIME = 0.06;
 const SWITCH_DURATION = 0.28;
 const HOOK_CONE_COS = Math.cos(24 * DEG);
@@ -44,6 +45,7 @@ interface HitscanHit {
   type: "world" | "enemy" | "nest";
   distance: number;
   point: Vector3;
+  normal?: Vector3;
   enemy?: Enemy;
   nest?: GoreNest;
   weakPointId?: string;
@@ -468,6 +470,7 @@ export class WeaponSystem {
   private fireHitscan(def: WeaponDef, options: HitscanOptions, ctx: WeaponUpdateContext): void {
     const world = ctx.world;
     if (!world) return;
+    this.ejectCasing(def);
     const origin = this.player.aimOrigin();
     const base = this.player.aimDirection();
     const rt = this.runtimes.get(this.currentId);
@@ -477,12 +480,14 @@ export class WeaponSystem {
     }
     const muzzle = rt ? rt.model.muzzle.getAbsolutePosition().clone() : origin.clone();
     const tracerLimit = options.pellets > 4 ? 4 : options.pellets;
+    const markScale = options.damage > 100 ? 1.55 : 1;
     let hitAny = false;
     let weakAny = false;
     let killAny = false;
     let nestKilled = false;
     let firstImpactPoint: Vector3 | null = null;
     let firstImpactKind: "metal" | "flesh" = "metal";
+    let firstImpactNormal: Vector3 | undefined;
     let firstFleshColor: string | null = null;
     const fx = { effects: this.effects, audio: this.audio };
 
@@ -523,9 +528,15 @@ export class WeaponSystem {
           firstImpactKind = "flesh";
           firstFleshColor = "#ff4a44";
         }
-      } else if (!firstImpactPoint) {
-        firstImpactPoint = hit.point;
-        firstImpactKind = "metal";
+      } else {
+        const normal = hit.normal ?? UP;
+        if (!firstImpactPoint) {
+          firstImpactPoint = hit.point;
+          firstImpactKind = "metal";
+          firstImpactNormal = normal;
+        } else {
+          this.effects.bulletMark(hit.point, normal, markScale);
+        }
       }
     }
 
@@ -534,8 +545,28 @@ export class WeaponSystem {
     }
     if (firstImpactPoint) {
       if (firstImpactKind === "flesh") this.effects.impact(firstImpactPoint, firstFleshColor ?? "#b0241b", "flesh");
-      else this.effects.impact(firstImpactPoint, options.color, "metal");
+      else this.effects.impact(firstImpactPoint, options.color, "metal", firstImpactNormal, markScale);
     }
+  }
+
+  private ejectCasing(def: WeaponDef): void {
+    const forward = this.player.aimDirection();
+    const right = Vector3.Cross(UP, forward);
+    if (right.lengthSquared() < 1e-4) right.set(1, 0, 0);
+    else right.normalize();
+    const origin = this.player
+      .aimOrigin()
+      .add(right.scale(0.24))
+      .addInPlace(UP.scale(-0.16))
+      .addInPlace(forward.scale(0.32));
+    const velocity = right
+      .scale(1.9 + Math.random() * 1.0)
+      .addInPlace(UP.scale(1.0 + Math.random() * 0.7))
+      .addInPlace(forward.scale(-0.2));
+    velocity.x += this.player.velocity.x * 0.75;
+    velocity.z += this.player.velocity.z * 0.75;
+    const color = def.ammoType === "shells" ? "#b83a26" : "#d8a441";
+    this.effects.ejectCasing(origin, velocity, color);
   }
 
   private findHitscan(
@@ -551,7 +582,12 @@ export class WeaponSystem {
     const worldHit = world.raycast(origin, dir, maxRange);
     if (worldHit) {
       bestT = worldHit.distance;
-      best = { type: "world", distance: worldHit.distance, point: new Vector3(worldHit.x, worldHit.y, worldHit.z) };
+      best = {
+        type: "world",
+        distance: worldHit.distance,
+        point: new Vector3(worldHit.x, worldHit.y, worldHit.z),
+        normal: new Vector3(worldHit.nx, worldHit.ny, worldHit.nz),
+      };
     }
 
     for (const enemy of enemies) {

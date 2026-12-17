@@ -151,6 +151,7 @@ export class ProjectileSystem {
       let weakPointLabel: string | undefined;
       let nestHit: GoreNest | null = null;
       const hitPoint = worldHit ? new Vector3(worldHit.x, worldHit.y, worldHit.z) : prev.clone();
+      const hitNormal = worldHit ? new Vector3(worldHit.nx, worldHit.ny, worldHit.nz) : undefined;
 
       if (p.owner === "player") {
         for (const enemy of ctx.enemies) {
@@ -204,10 +205,10 @@ export class ProjectileSystem {
 
       if (p.owner === "player") {
         if (hitKind !== "player") {
-          this.handlePlayerProjectileHit(p, hitKind, hitPoint, dir, ctx, enemyHit, nestHit, weakPointId, weakPointLabel);
+          this.handlePlayerProjectileHit(p, hitKind, hitPoint, dir, ctx, enemyHit, nestHit, weakPointId, weakPointLabel, hitNormal);
         }
       } else {
-        this.handleEnemyProjectileHit(p, hitKind, hitPoint, ctx);
+        this.handleEnemyProjectileHit(p, hitKind, hitPoint, ctx, hitNormal);
       }
       this.removeAt(i);
     }
@@ -227,6 +228,7 @@ export class ProjectileSystem {
     nestHit: GoreNest | null,
     weakPointId: string | undefined,
     weakPointLabel: string | undefined,
+    normal: Vector3 | undefined,
   ): void {
     let directHit = false;
     let weakHit = false;
@@ -255,7 +257,13 @@ export class ProjectileSystem {
       const splash = this.applySplash(point, p, ctx);
       killed = killed || splash.killedAny;
       if (hitKind === "enemy" && enemyHit) this.effects.impact(point, enemyHit.bloodColor, "flesh");
-      this.effects.explosion(point, p.splashRadius ?? 3, p.color, ROCKET_STYLES.includes(p.style) ? "rocket" : "fire");
+      this.effects.explosion(
+        point,
+        p.splashRadius ?? 3,
+        p.color,
+        ROCKET_STYLES.includes(p.style) ? "rocket" : "fire",
+        hitKind === "world" ? normal : undefined,
+      );
       this.playExplosionSound(point, p.style, ctx.player);
       if (splash.hitAny || directHit) {
         ctx.onPlayerHitFeedback?.({ weak: weakHit, weakPointLabel, kill: killed });
@@ -270,7 +278,7 @@ export class ProjectileSystem {
       }
       ctx.onPlayerHitFeedback?.({ weak: weakHit, weakPointLabel, kill: killed });
     } else {
-      this.effects.impact(point, p.color, p.style === "plasma" ? "energy" : "metal");
+      this.effects.impact(point, p.color, p.style === "plasma" ? "energy" : "metal", hitKind === "world" ? normal : undefined);
       this.audio.playSfx("hit", { volume: 0.22, rate: p.style === "plasma" ? 1.35 : 1.1 });
     }
   }
@@ -327,6 +335,7 @@ export class ProjectileSystem {
     hitKind: "world" | "player" | "enemy" | "nest",
     point: Vector3,
     ctx: ProjectileUpdateContext,
+    normal: Vector3 | undefined,
   ): void {
     const hasSplash = (p.splashRadius ?? 0) > 0 && (p.splashDamage ?? 0) > 0;
     if (hitKind === "player") {
@@ -336,10 +345,16 @@ export class ProjectileSystem {
       return;
     }
     if (p.style === "plasma") {
-      this.effects.impact(point, p.color, "energy");
+      this.effects.impact(point, p.color, "energy", hitKind === "world" ? normal : undefined);
       this.audio.playSfx("hit", { volume: 0.2, rate: 1.35 });
     } else {
-      this.effects.explosion(point, Math.min(2.2, p.splashRadius ?? 1.5), p.color, "fire");
+      this.effects.explosion(
+        point,
+        Math.min(2.2, p.splashRadius ?? 1.5),
+        p.color,
+        "fire",
+        hitKind === "world" ? normal : undefined,
+      );
       this.playExplosionSound(point, "fire", ctx.player);
     }
     if (hasSplash) {

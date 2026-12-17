@@ -12,10 +12,19 @@ import {
   StandardMaterial,
   Vector3,
 } from "@babylonjs/core";
-import { getBloodDecalTexture, getParticleTexture, type ParticleTextureKind } from "./world/Textures";
+import {
+  getBloodDecalTexture,
+  getImpactDecalTexture,
+  getParticleTexture,
+  type ImpactDecalKind,
+  type ParticleTextureKind,
+} from "./world/Textures";
 
 const MAX_GIBS = 64;
 const MAX_BLOOD_DECALS = 86;
+const MAX_BULLET_DECALS = 110;
+const MAX_SCORCH_DECALS = 24;
+const MAX_CASINGS = 40;
 const TAU = Math.PI * 2;
 const Z_AXIS = new Vector3(0, 0, 1);
 const UP_AXIS = new Vector3(0, 1, 0);
@@ -82,6 +91,13 @@ interface ActiveTracer {
   maxTtl: number;
 }
 
+interface ActiveCasing {
+  mesh: Mesh;
+  vel: Vector3;
+  spin: Vector3;
+  ttl: number;
+}
+
 interface BurstOptions {
   texture: ParticleTextureKind;
   count: number;
@@ -128,9 +144,14 @@ export class EffectsSystem {
   private readonly particleBursts: ActiveParticles[] = [];
   private readonly tracers: ActiveTracer[] = [];
   private readonly gibs: ActiveGib[] = [];
+  private readonly casings: ActiveCasing[] = [];
   private readonly bloodDecals: Mesh[] = [];
+  private readonly bulletDecals: Mesh[] = [];
+  private readonly scorchDecals: Mesh[] = [];
   private readonly gibMaterials = new Map<string, StandardMaterial>();
   private readonly decalMaterials = new Map<string, StandardMaterial>();
+  private readonly impactMaterials = new Map<string, StandardMaterial>();
+  private readonly casingMaterials = new Map<string, StandardMaterial>();
   private shake = 0;
   private time = 0;
 
@@ -217,25 +238,76 @@ export class EffectsSystem {
 
   /** Persistent alpha-blended blood splatter on a floor or wall. */
   bloodDecal(point: Vector3, color = "#8f1a16", size = 1, normal: Vector3 = UP_AXIS): void {
-    const n = normal.clone().normalize();
     const variant = Math.floor(Math.random() * 4);
-    const mesh = MeshBuilder.CreatePlane("bloodDecal", { size: 1 }, this.scene);
-    mesh.material = this.decalMaterial(color, variant);
+    this.placeDecal(
+      this.bloodDecals,
+      MAX_BLOOD_DECALS,
+      "bloodDecal",
+      this.decalMaterial(color, variant),
+      point,
+      normal,
+      size,
+      0.018,
+      0.78,
+      0.5,
+      0.8,
+      0.45,
+    );
+  }
+
+  /** Persistent bullet hole with chipped rim and scorch halo on a floor, wall or obstacle. */
+  bulletMark(point: Vector3, normal: Vector3, sizeScale = 1): void {
+    const variant = Math.floor(Math.random() * 4);
+    const size = (0.22 + Math.random() * 0.12) * sizeScale;
+    this.placeDecal(
+      this.bulletDecals,
+      MAX_BULLET_DECALS,
+      "bulletMark",
+      this.impactMaterial("bullet", variant, "#ffffff", false),
+      point,
+      normal,
+      size,
+      0.012,
+      0.86,
+      0.28,
+      0.86,
+      0.28,
+    );
+  }
+
+  /** Burn or scorch mark left by plasma residue or explosions on a surface. */
+  scorchMark(point: Vector3, normal: Vector3, radius: number, color = "#15100c", glow = false): void {
+    const variant = Math.floor(Math.random() * 3);
+    this.placeDecal(
+      this.scorchDecals,
+      MAX_SCORCH_DECALS,
+      "scorchMark",
+      this.impactMaterial("scorch", variant, color, glow),
+      point,
+      normal,
+      radius,
+      0.016,
+      0.82,
+      0.36,
+      0.82,
+      0.36,
+    );
+  }
+
+  /** Ejects a small physically tumbling shell casing from the weapon's ejection port. */
+  ejectCasing(position: Vector3, velocity: Vector3, color = "#d8a441"): void {
+    if (this.casings.length >= MAX_CASINGS) this.casings.shift()?.mesh.dispose(false, false);
+    const mesh = MeshBuilder.CreateCylinder("shellCasing", { height: 0.08, diameter: 0.026, tessellation: 6 }, this.scene);
+    mesh.material = this.casingMaterial(color);
     mesh.isPickable = false;
-    mesh.receiveShadows = false;
-    mesh.position.copyFrom(point).addInPlace(n.scale(0.018));
-    const rotation = new Quaternion();
-    Quaternion.FromUnitVectorsToRef(Z_AXIS, n, rotation);
-    mesh.rotationQuaternion = rotation;
-    mesh.rotate(Axis.Z, Math.random() * TAU, Space.LOCAL);
-    const stretch = 0.78 + Math.random() * 0.5;
-    const stretchZ = 0.8 + Math.random() * 0.45;
-    mesh.scaling.set(size * stretch, size * stretchZ, 1);
-    this.bloodDecals.push(mesh);
-    while (this.bloodDecals.length > MAX_BLOOD_DECALS) {
-      const oldest = this.bloodDecals.shift();
-      oldest?.dispose(false, false);
-    }
+    mesh.position.copyFrom(position);
+    mesh.rotation.set(Math.random() * TAU, Math.random() * TAU, Math.PI / 2);
+    this.casings.push({
+      mesh,
+      vel: velocity.clone(),
+      spin: new Vector3((Math.random() - 0.5) * 16, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 14),
+      ttl: 2.4,
+    });
   }
 
   /** Spawns a detached head/limb chunk plus loose meat and bone fragments. */
@@ -334,7 +406,7 @@ export class EffectsSystem {
     }
   }
 
-  impact(point: Vector3, color: string, kind: "metal" | "flesh" | "energy"): void {
+  impact(point: Vector3, color: string, kind: "metal" | "flesh" | "energy", normal?: Vector3, markScale = 1): void {
     if (kind === "flesh") {
       this.blood(point, color, 10, 0.85);
       const spread = 0.34;
@@ -343,12 +415,27 @@ export class EffectsSystem {
         color,
         0.42 + Math.random() * 0.38,
       );
-    } else {
-      this.sparks(point, kind === "energy" ? color : "#ffd28a", kind === "energy" ? 12 : 7, 0.8);
+      return;
+    }
+    if (kind === "energy") {
+      this.sparks(point, color, 12, 0.85);
+      if (normal && normal.lengthSquared() > 1e-6) {
+        this.scorchMark(point, normal, 0.3 + Math.random() * 0.14, color, true);
+      }
+      return;
+    }
+    this.sparks(point, "#ffd28a", 7, 0.85);
+    if (normal && normal.lengthSquared() > 1e-6) {
+      this.bulletMark(point, normal, markScale);
+      this.impactDust(point, normal);
     }
   }
 
-  explosion(point: Vector3, radius: number, color: string, style: "fire" | "plasma" | "rocket" = "fire"): void {
+  explosion(point: Vector3, radius: number, color: string, style: "fire" | "plasma" | "rocket" = "fire", normal?: Vector3): void {
+    if (normal && normal.lengthSquared() > 1e-6) {
+      const glow = style === "plasma";
+      this.scorchMark(point, normal, Math.max(0.65, radius * 0.35), glow ? color : "#1c1612", glow);
+    }
     const hot = style === "plasma" ? "#d9f8ff" : "#fff0b8";
     this.flashSphere(point, hot, radius * 0.45, radius * 1.15, 0.2, 0.85, true);
     this.flashSphere(point, color, radius * 0.3, radius * 0.85, 0.28, 0.55, true);
@@ -538,6 +625,36 @@ export class EffectsSystem {
       }
     }
 
+    for (let i = this.casings.length - 1; i >= 0; i--) {
+      const shell = this.casings[i];
+      shell.ttl -= dt;
+      if (shell.ttl <= 0) {
+        shell.mesh.dispose(false, false);
+        this.casings.splice(i, 1);
+        continue;
+      }
+      shell.vel.y -= 19 * dt;
+      shell.mesh.position.x += shell.vel.x * dt;
+      shell.mesh.position.y += shell.vel.y * dt;
+      shell.mesh.position.z += shell.vel.z * dt;
+      if (shell.mesh.position.y <= 0.025) {
+        shell.mesh.position.y = 0.025;
+        if (shell.vel.y < -0.75) {
+          shell.vel.y = -shell.vel.y * 0.36;
+          shell.vel.x *= 0.6;
+          shell.vel.z *= 0.6;
+          shell.spin.scaleInPlace(0.55);
+        } else {
+          shell.vel.set(0, 0, 0);
+          shell.spin.scaleInPlace(Math.max(0, 1 - dt * 12));
+        }
+      }
+      shell.mesh.rotation.x += shell.spin.x * dt;
+      shell.mesh.rotation.y += shell.spin.y * dt;
+      shell.mesh.rotation.z += shell.spin.z * dt;
+      if (shell.ttl < 0.3) shell.mesh.scaling.setAll(Math.max(0.01, shell.ttl / 0.3));
+    }
+
     for (let i = this.particleBursts.length - 1; i >= 0; i--) {
       const burst = this.particleBursts[i];
       burst.ttl -= dt;
@@ -570,8 +687,14 @@ export class EffectsSystem {
     this.particleBursts.length = 0;
     for (const gib of this.gibs) gib.mesh.dispose(false, false);
     this.gibs.length = 0;
+    for (const shell of this.casings) shell.mesh.dispose(false, false);
+    this.casings.length = 0;
     for (const decal of this.bloodDecals) decal.dispose(false, false);
     this.bloodDecals.length = 0;
+    for (const decal of this.bulletDecals) decal.dispose(false, false);
+    this.bulletDecals.length = 0;
+    for (const decal of this.scorchDecals) decal.dispose(false, false);
+    this.scorchDecals.length = 0;
     this.shake = 0;
   }
 
@@ -581,6 +704,10 @@ export class EffectsSystem {
     this.gibMaterials.clear();
     for (const material of this.decalMaterials.values()) material.dispose(false, false);
     this.decalMaterials.clear();
+    for (const material of this.impactMaterials.values()) material.dispose(false, false);
+    this.impactMaterials.clear();
+    for (const material of this.casingMaterials.values()) material.dispose(false, false);
+    this.casingMaterials.clear();
   }
 
   // -------------------------------------------------------------------------
@@ -604,6 +731,100 @@ export class EffectsSystem {
       this.decalMaterials.set(key, material);
     }
     return material;
+  }
+
+  private impactMaterial(kind: ImpactDecalKind, variant: number, tint: string, glow: boolean): StandardMaterial {
+    const key = `${kind}|${variant}|${tint}|${glow ? 1 : 0}`;
+    let material = this.impactMaterials.get(key);
+    if (!material) {
+      material = new StandardMaterial(`impactDecalMat_${kind}_${variant}`, this.scene);
+      material.diffuseTexture = getImpactDecalTexture(this.scene, kind, variant);
+      material.diffuseColor = Color3.White();
+      // Bullet decals are lit so their dark crater and metal rim keep texture contrast;
+      // scorch masks are white and unlit so the tint reads as soot or plasma glow.
+      material.disableLighting = kind !== "bullet";
+      material.emissiveColor =
+        kind === "bullet" ? new Color3(0.12, 0.12, 0.12) : Color3.FromHexString(tint).scale(glow ? 1.25 : 1);
+      material.specularColor = Color3.Black();
+      material.maxSimultaneousLights = 4;
+      material.useAlphaFromDiffuseTexture = true;
+      material.alpha = 0.94;
+      material.backFaceCulling = false;
+      material.disableDepthWrite = true;
+      this.impactMaterials.set(key, material);
+    }
+    return material;
+  }
+
+  private casingMaterial(color: string): StandardMaterial {
+    let material = this.casingMaterials.get(color);
+    if (!material) {
+      material = new StandardMaterial(`casingMat_${color}`, this.scene);
+      material.diffuseColor = Color3.FromHexString(color);
+      material.emissiveColor = Color3.FromHexString(color).scale(0.16);
+      material.specularColor = Color3.FromHexString(color).scale(0.7);
+      material.specularPower = 64;
+      material.maxSimultaneousLights = 4;
+      this.casingMaterials.set(color, material);
+    }
+    return material;
+  }
+
+  private placeDecal(
+    pool: Mesh[],
+    max: number,
+    name: string,
+    material: StandardMaterial,
+    point: Vector3,
+    normal: Vector3,
+    size: number,
+    offset: number,
+    stretchMinX: number,
+    stretchRangeX: number,
+    stretchMinY: number,
+    stretchRangeY: number,
+  ): void {
+    const n = normal.lengthSquared() > 1e-6 ? normal.clone().normalize() : UP_AXIS.clone();
+    const mesh = MeshBuilder.CreatePlane(name, { size: 1 }, this.scene);
+    mesh.material = material;
+    mesh.isPickable = false;
+    mesh.receiveShadows = false;
+    mesh.position.copyFrom(point).addInPlace(n.scale(offset));
+    const rotation = new Quaternion();
+    Quaternion.FromUnitVectorsToRef(Z_AXIS, n, rotation);
+    mesh.rotationQuaternion = rotation;
+    mesh.rotate(Axis.Z, Math.random() * TAU, Space.LOCAL);
+    mesh.scaling.set(
+      size * (stretchMinX + Math.random() * stretchRangeX),
+      size * (stretchMinY + Math.random() * stretchRangeY),
+      1,
+    );
+    pool.push(mesh);
+    while (pool.length > max) pool.shift()?.dispose(false, false);
+  }
+
+  private impactDust(point: Vector3, normal: Vector3): void {
+    const n = normal.clone().normalize();
+    this.burst(
+      {
+        texture: "smoke",
+        count: 3,
+        color1: "#8a8177",
+        color2: "#4a433c",
+        colorDead: "#1c1916",
+        sizeMin: 0.06,
+        sizeMax: 0.16,
+        lifeMin: 0.18,
+        lifeMax: 0.4,
+        speedMin: 0.8,
+        speedMax: 2.4,
+        gravityY: -2.5,
+        directed: n,
+        spread: 0.7,
+        additive: false,
+      },
+      point.add(n.scale(0.05)),
+    );
   }
 
   private gibMaterial(color: string, kind: "meat" | "bone" | "armor"): StandardMaterial {

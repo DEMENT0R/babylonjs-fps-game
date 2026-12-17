@@ -45,6 +45,10 @@ export interface RayHit {
   x: number;
   y: number;
   z: number;
+  /** Outward surface normal at the hit point. */
+  nx: number;
+  ny: number;
+  nz: number;
 }
 
 export interface CircleResolution {
@@ -224,15 +228,15 @@ export class ArenaRuntime {
 
   raycast(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist: number): RayHit | null {
     let best: RayHit | null = null;
-    const consider = (t: number, x: number, y: number, z: number): void => {
+    const consider = (t: number, x: number, y: number, z: number, nx: number, ny: number, nz: number): void => {
       if (t <= 0.0005 || t > maxDist) return;
-      if (!best || t < best.distance) best = { distance: t, x, y, z };
+      if (!best || t < best.distance) best = { distance: t, x, y, z, nx, ny, nz };
     };
 
     if (dir.y < -1e-6) {
       const t = -origin.y / dir.y;
       if (t > 0 && t <= maxDist) {
-        consider(t, origin.x + dir.x * t, 0, origin.z + dir.z * t);
+        consider(t, origin.x + dir.x * t, 0, origin.z + dir.z * t, 0, 1, 0);
       }
     }
 
@@ -243,7 +247,7 @@ export class ArenaRuntime {
         const y = origin.y + dir.y * t;
         const z = origin.z + dir.z * t;
         if (y >= -0.05 && y <= WALL_HEIGHT + 3 && Math.abs(z) <= this.boundZ + 0.6) {
-          consider(t, sx, y, z);
+          consider(t, sx, y, z, sx < 0 ? 1 : -1, 0, 0);
         }
       }
     }
@@ -254,7 +258,7 @@ export class ArenaRuntime {
         const y = origin.y + dir.y * t;
         const x = origin.x + dir.x * t;
         if (y >= -0.05 && y <= WALL_HEIGHT + 3 && Math.abs(x) <= this.boundX + 0.6) {
-          consider(t, x, y, sz);
+          consider(t, x, y, sz, 0, 0, sz < 0 ? 1 : -1);
         }
       }
     }
@@ -262,7 +266,15 @@ export class ArenaRuntime {
     for (const obstacle of this.obstacles) {
       const hit = rayAabb(origin, dir, obstacle.minX, 0, obstacle.minZ, obstacle.maxX, obstacle.top, obstacle.maxZ, maxDist);
       if (hit !== null) {
-        consider(hit, origin.x + dir.x * hit, origin.y + dir.y * hit, origin.z + dir.z * hit);
+        consider(
+          hit.t,
+          origin.x + dir.x * hit.t,
+          origin.y + dir.y * hit.t,
+          origin.z + dir.z * hit.t,
+          hit.nx,
+          hit.ny,
+          hit.nz,
+        );
       }
     }
     return best;
@@ -1016,6 +1028,13 @@ export class ArenaRuntime {
   }
 }
 
+interface AabbHit {
+  t: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
 function rayAabb(
   origin: { x: number; y: number; z: number },
   dir: { x: number; y: number; z: number },
@@ -1026,15 +1045,20 @@ function rayAabb(
   maxY: number,
   maxZ: number,
   maxDist: number,
-): number | null {
+): AabbHit | null {
   let tMin = 0;
   let tMax = maxDist;
+  let enterAxis = -1;
+  let enterSign = 0;
+  let exitAxis = -1;
+  let exitSign = 0;
   const axes: [number, number, number, number][] = [
     [origin.x, dir.x, minX, maxX],
     [origin.y, dir.y, minY, maxY],
     [origin.z, dir.z, minZ, maxZ],
   ];
-  for (const [o, d, min, max] of axes) {
+  for (let axis = 0; axis < axes.length; axis++) {
+    const [o, d, min, max] = axes[axis];
     if (Math.abs(d) < 1e-8) {
       if (o < min || o > max) return null;
       continue;
@@ -1046,11 +1070,29 @@ function rayAabb(
       t1 = t2;
       t2 = tmp;
     }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
+    if (t1 > tMin) {
+      tMin = t1;
+      enterAxis = axis;
+      enterSign = d > 0 ? -1 : 1;
+    }
+    if (t2 < tMax) {
+      tMax = t2;
+      exitAxis = axis;
+      exitSign = d > 0 ? 1 : -1;
+    }
     if (tMin > tMax) return null;
   }
-  return tMin > 0.0005 ? tMin : tMax > 0.0005 ? tMax : null;
+  const useExit = !(tMin > 0.0005);
+  const t = useExit ? tMax : tMin;
+  const axis = useExit ? exitAxis : enterAxis;
+  const sign = useExit ? exitSign : enterSign;
+  if (t <= 0.0005 || axis < 0) return null;
+  return {
+    t,
+    nx: axis === 0 ? sign : 0,
+    ny: axis === 1 ? sign : 0,
+    nz: axis === 2 ? sign : 0,
+  };
 }
 
 export interface BuildArenaOptions {
