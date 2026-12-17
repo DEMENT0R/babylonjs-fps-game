@@ -2,10 +2,15 @@ import { DEFAULT_SKIN_ID, SKIN_IDS } from "../game/content/skins";
 
 export type QualityLevel = "low" | "medium" | "high";
 export type TouchMode = "auto" | "on" | "off";
+export type DifficultyLevel = "easy" | "normal" | "hard";
 
 export interface GameSettings {
   /** Selected visual theme/skin id from the skins registry. */
   skin: string;
+  /** Incoming-damage preset selected on the game tab. */
+  difficulty: DifficultyLevel;
+  /** Soft aim magnetism for gamepad and touch input; mouse is never altered. */
+  aimAssist: boolean;
   sensitivity: number;
   invertY: boolean;
   fov: number;
@@ -25,6 +30,8 @@ export interface GameSettings {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   skin: DEFAULT_SKIN_ID,
+  difficulty: "normal",
+  aimAssist: true,
   sensitivity: 1,
   invertY: false,
   fov: 95,
@@ -54,6 +61,8 @@ function sanitize(raw: Partial<GameSettings> | null | undefined): GameSettings {
   const source = raw ?? {};
   const merged: GameSettings = { ...DEFAULT_SETTINGS, ...source };
   if (typeof merged.skin !== "string" || !SKIN_IDS.includes(merged.skin)) merged.skin = DEFAULT_SKIN_ID;
+  if (!["easy", "normal", "hard"].includes(merged.difficulty)) merged.difficulty = "normal";
+  merged.aimAssist = Boolean(merged.aimAssist);
   merged.sensitivity = clamp(Number(merged.sensitivity) || 1, 0.15, 3);
   merged.fov = clamp(Number(merged.fov) || 95, 70, 120);
   merged.masterVolume = clamp(Number(merged.masterVolume) || 0, 0, 1);

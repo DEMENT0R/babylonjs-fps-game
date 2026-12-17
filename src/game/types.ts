@@ -410,7 +410,7 @@ export interface MissionDef {
 export type FeedTone = "info" | "warn" | "good" | "glory" | "saw" | "armor";
 
 export type GameEventMap = {
-  toast: { text: string; tone?: "info" | "warn" | "good" };
+  toast: { text: string; tone?: "info" | "warn" | "good"; duration?: number };
   subtitle: { speaker: string; text: string; duration?: number };
   feed: { text: string; tone?: FeedTone; points?: number };
   hitmarker: { weak: boolean; kill: boolean };

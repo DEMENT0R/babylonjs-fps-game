@@ -46,6 +46,8 @@ export interface InputFrame {
   wheelDragX: number;
   wheelDragY: number;
   usingGamepad: boolean;
+  /** True while touch input was active this frame (for touch aim assist). */
+  usingTouch: boolean;
 }
 
 const EMPTY_FRAME: InputFrame = {
@@ -79,6 +81,7 @@ const EMPTY_FRAME: InputFrame = {
   wheelDragX: 0,
   wheelDragY: 0,
   usingGamepad: false,
+  usingTouch: false,
 };
 
 const HELD_ACTIONS: HeldAction[] = [
@@ -117,8 +120,8 @@ const KEYBOARD_MOVE: Record<string, [number, number]> = {
   ArrowRight: [1, 0],
 };
 
-const GAMEPAD_LOOK_SPEED_X = 900;
-const GAMEPAD_LOOK_SPEED_Y = 640;
+const GAMEPAD_LOOK_SPEED_X = 1250;
+const GAMEPAD_LOOK_SPEED_Y = 880;
 
 function deadzone2(x: number, y: number, zone: number): [number, number] {
   const magnitude = Math.hypot(x, y);
@@ -329,6 +332,13 @@ export class InputManager {
         pad.anyButton);
     if (usingGamepad) this.useCount = this.timeNow();
     const recentlyUsedPad = this.timeNow() - this.useCount < 2500;
+    const usingTouch =
+      this.touchHeld.size > 0 ||
+      this.touchPressed.size > 0 ||
+      Math.abs(this.touchMoveX) > 0.01 ||
+      Math.abs(this.touchMoveY) > 0.01 ||
+      Math.abs(this.touchLookDX) > 0.01 ||
+      Math.abs(this.touchLookDY) > 0.01;
 
     // Capture quick key taps even when keydown+keyup both landed between two frames.
     let keyboardPressed: Set<HeldAction> | null = null;
@@ -413,6 +423,7 @@ export class InputManager {
     frame.wheelDragX = this.touchWheelDragX;
     frame.wheelDragY = this.touchWheelDragY;
     frame.usingGamepad = recentlyUsedPad;
+    frame.usingTouch = usingTouch;
 
     this.mouseDX = 0;
     this.mouseDY = 0;
@@ -497,6 +508,8 @@ export class InputManager {
     if (!this.pointerLocked) return;
     this.mouseDX += event.movementX;
     this.mouseDY += event.movementY;
+    // Mouse aim takes over immediately; do not keep gamepad aim assist active after switching devices.
+    if (event.movementX !== 0 || event.movementY !== 0) this.useCount = this.timeNow() - 3000;
   };
 
   private readonly onWheel = (event: WheelEvent): void => {

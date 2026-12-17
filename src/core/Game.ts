@@ -10,6 +10,7 @@ import {
 import { AbilitySystem } from "../game/Abilities";
 import { CONTENT } from "../game/content";
 import { EffectsSystem } from "../game/Effects";
+import type { Enemy } from "../game/Enemy";
 import { EncounterSystem } from "../game/Encounter";
 import { computeStats, nextUpgradeCost, upgradeLevel } from "../game/loadout";
 import { LootSystem } from "../game/Loot";
@@ -27,6 +28,9 @@ import { EventBus } from "./EventBus";
 import { InputManager, type InputFrame } from "./Input";
 import { SaveManager } from "./SaveData";
 import { SettingsManager } from "./Settings";
+
+const AIM_ASSIST_CONE = (6.5 * Math.PI) / 180;
+const AIM_ASSIST_SPEED = 1.15;
 
 function nextFrame(): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -448,9 +452,9 @@ export class Game {
       window.setTimeout(() => {
         if (this.state !== "playing") return;
         const text = shouldUseTouchControls(this.settings.value)
-          ? "Стик — движение · свайп справа — обзор · GLORY добивает оглушённых"
-          : "E — Glory Kill / действие / Кровавый удар · C — бензопила · R — огнемёт · Q — колесо оружия";
-        this.bus.emit("toast", { text, tone: "info" });
+          ? "Стик — движение · свайп справа — обзор · ОГОНЬ / ALT — стрельба · GLORY добивает оглушённых · II — пауза"
+          : "WASD — движение · ЛКМ/ПКМ — огонь · Shift — рывок · Space — двойной прыжок · E — Glory Kill · C — бензопила · R — огнемёт · Q — колесо";
+        this.bus.emit("toast", { text, tone: "info", duration: 7200 });
       }, 5200);
     }
   }
@@ -763,6 +767,51 @@ export class Game {
   // Main frame
   // -------------------------------------------------------------------------
 
+  /** Subtle aim magnetism for gamepad/touch only; mouse aiming is never modified. */
+  private applyAimAssist(dt: number, frame: InputFrame): void {
+    if (!this.settings.value.aimAssist || this.wheelOpen || this.player.dead) return;
+    if (!frame.usingGamepad && !frame.usingTouch) return;
+    const world = this.world;
+    if (!world) return;
+    const origin = this.player.aimOrigin();
+    const aim = this.player.aimDirection();
+    const minDot = Math.cos(AIM_ASSIST_CONE);
+    let best: Enemy | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (const enemy of this.encounter.enemies) {
+      if (!enemy.alive || enemy.state === "spawning") continue;
+      const target = enemy.center();
+      const dx = target.x - origin.x;
+      const dy = target.y - origin.y;
+      const dz = target.z - origin.z;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance < 1.5 || distance > 34) continue;
+      const dot = (dx * aim.x + dy * aim.y + dz * aim.z) / distance;
+      if (dot < minDot) continue;
+      if (world.rayBlocked(origin, target)) continue;
+      const score = Math.acos(Math.min(1, dot)) * 8 + distance * 0.02;
+      if (score < bestScore) {
+        bestScore = score;
+        best = enemy;
+      }
+    }
+    if (!best) return;
+    const target = best.center();
+    const dx = target.x - origin.x;
+    const dy = target.y - origin.y;
+    const dz = target.z - origin.z;
+    let yawError = Math.atan2(dx, dz) - this.player.yaw;
+    yawError = Math.atan2(Math.sin(yawError), Math.cos(yawError));
+    const pitchError = Math.atan2(-dy, Math.hypot(dx, dz)) - this.player.pitch;
+    const angularError = Math.hypot(yawError, pitchError);
+    const falloff = 1 - Math.min(1, angularError / AIM_ASSIST_CONE);
+    const maxStep = AIM_ASSIST_SPEED * dt * (0.35 + 0.65 * falloff);
+    const yawStep = Math.max(-maxStep, Math.min(maxStep, yawError));
+    const pitchStep = Math.max(-maxStep, Math.min(maxStep, pitchError));
+    this.player.yaw += yawStep;
+    this.player.pitch = Math.max(-1.43, Math.min(1.43, this.player.pitch + pitchStep));
+  }
+
   private updatePlaying(dt: number): void {
     const world = this.world;
     if (!world) return;
@@ -775,6 +824,7 @@ export class Game {
 
     const controlled = !this.wheelOpen;
     const simDt = dt * (this.wheelOpen ? 0.22 : 1);
+    if (controlled) this.applyAimAssist(simDt, frame);
 
     this.player.update(simDt, frame, controlled);
 

@@ -256,7 +256,7 @@ export class UI {
   private currentArena: ArenaDef | null = null;
   private currentQuest: QuestDef | null = null;
 
-  private briefingTimer = 0;
+  private briefingUntil = 0;
   private subtitleQueue: SubtitleEntry[] = [];
   private subtitleCurrent: SubtitleEntry | null = null;
 
@@ -515,7 +515,7 @@ export class UI {
 
         <div class="hud__feed" id="hud-feed"></div>
         <div class="hud__toasts" id="hud-toasts"></div>
-        <div class="subtitle" id="hud-subtitle"><span class="subtitle__speaker" id="hud-subtitle-speaker"></span><span class="subtitle__text" id="hud-subtitle-text"></span></div>
+        <div class="subtitle" id="hud-subtitle" role="status" aria-live="polite" aria-atomic="true"><span class="subtitle__speaker" id="hud-subtitle-speaker"></span><span class="subtitle__text" id="hud-subtitle-text"></span></div>
         <div class="pointer-hint" id="hud-pointer-hint">Кликните по полю, чтобы захватить мышь</div>
 
         <div class="briefing" id="hud-briefing">
@@ -713,7 +713,7 @@ export class UI {
 
   private subscribeEvents(): void {
     const bus = this.game.bus;
-    bus.on("toast", ({ text, tone }) => this.pushToast(text, tone ?? "info"));
+    bus.on("toast", ({ text, tone, duration }) => this.pushToast(text, tone ?? "info", duration));
     bus.on("feed", ({ text, tone, points }) => this.pushFeed(text, tone ?? "info", points));
     bus.on("subtitle", ({ speaker, text, duration }) => this.pushSubtitle(speaker, text, duration ?? 5.2));
     bus.on("hitmarker", ({ weak, kill }) => this.flashHitmarker(weak, kill));
@@ -846,7 +846,7 @@ export class UI {
     if (sub) sub.textContent = mission.subtitle;
     if (arenaEl) arenaEl.textContent = `АРЕНА: ${arena.name}`;
     if (questEl) questEl.textContent = quest.title;
-    this.briefingTimer = 4.6;
+    this.briefingUntil = performance.now() + 4600;
     this.hudBriefing.classList.add("briefing--show");
   }
 
@@ -1001,7 +1001,7 @@ export class UI {
     this.hudToasts.innerHTML = "";
     this.damageDirs.innerHTML = "";
     this.hudBriefing.classList.remove("briefing--show");
-    this.briefingTimer = 0;
+    this.briefingUntil = 0;
     this.subtitleQueue = [];
     this.subtitleCurrent = null;
     this.hudSubtitle.classList.remove("subtitle--show");
@@ -1245,6 +1245,12 @@ export class UI {
       case "skin":
         if (CONTENT.skins.has(raw)) void this.game.setSkin(raw);
         break;
+      case "difficulty":
+        if (raw === "easy" || raw === "normal" || raw === "hard") settings.set("difficulty", raw);
+        break;
+      case "aimAssist":
+        if (input instanceof HTMLInputElement) settings.set("aimAssist", input.checked);
+        break;
     }
     this.updateSettingOutput(key);
   }
@@ -1279,6 +1285,11 @@ export class UI {
     let body = "";
     if (tab === "game") {
       body = `
+        ${selectRow("difficulty", "Сложность", "Влияет на входящий урон. Можно менять в паузе без потери прогресса.", s.difficulty, [
+          { value: "easy", label: "Щадящий — входящий урон −35%" },
+          { value: "normal", label: "Стандарт — 100% урона" },
+          { value: "hard", label: "Кошмар — входящий урон +30%" },
+        ])}
         ${rangeRow("fov", "Угол обзора", 70, 120, 1, s.fov, "Горизонтальный FOV; вертикальный пересчитывается под экран.")}
         ${rangeRow("crosshairSize", "Размер прицела", 0.5, 2.5, 0.05, s.crosshairSize)}
         <label class="setting-row setting-row--color">
@@ -1311,6 +1322,7 @@ export class UI {
       body = `
         ${rangeRow("sensitivity", "Чувствительность обзора", 0.2, 3, 0.05, s.sensitivity, "Мышь, правый стик геймпада и свайпы на тачскрине.")}
         ${toggleRow("invertY", "Инвертировать вертикаль", "Движение мыши/стика вниз поднимает камеру.", s.invertY)}
+        ${toggleRow("aimAssist", "Помощь прицеливанию", "Плавно доводит прицел к ближайшему демону на геймпаде и тачскрине. На мышь не влияет.", s.aimAssist)}
         ${toggleRow("vibration", "Вибрация геймпада", "Отдача оружия, взрывы, рывок и урон.", s.vibration)}
         <p class="panel__note">Полная раскладка — в разделе «Управление» главного меню или паузы. Меню и настройки также работают с геймпада: D-pad/стик, A, B, LB/RB.</p>
       `;
@@ -1507,6 +1519,7 @@ export class UI {
   }
 
   private renderSkinsPanel(): void {
+    const focusedSkin = this.gpFocus instanceof HTMLElement ? this.gpFocus.dataset.skin : undefined;
     const activeId = this.game.settings.value.skin;
     const skins = CONTENT.skins.list();
     const active = CONTENT.skins.has(activeId) ? CONTENT.skins.get(activeId) : skins[0];
@@ -1543,6 +1556,10 @@ export class UI {
           <p class="panel__note">Выбор сохраняется в настройках и применяется сразу. В главном меню сцена перестраивается с новыми моделями; в паузе палитра, освещение и текстуры обновляются мгновенно, а glTF-модели демонов и препятствий подключаются при следующей загрузке арены. Новые темы и GLB-ассеты добавляются через <code>SKINS</code> и <code>MODEL_ASSETS</code> в <code>content/skins.ts</code>; модели собираются скриптом <code>tools/blender/generate_models.py</code>.</p>
         </div>
       </div>`;
+    if (focusedSkin) {
+      const card = this.panelShell.querySelector<HTMLElement>(`.skin-card[data-skin="${focusedSkin}"]`);
+      if (card) this.setGamepadFocus(card);
+    }
   }
 
   private renderControlsPanel(): void {
@@ -1668,13 +1685,13 @@ export class UI {
   // Transient HUD events
   // -------------------------------------------------------------------------
 
-  private pushToast(text: string, tone: "info" | "warn" | "good"): void {
+  private pushToast(text: string, tone: "info" | "warn" | "good", duration = 3200): void {
     const node = document.createElement("div");
     node.className = `toast toast--${tone}`;
     node.textContent = text;
     this.hudToasts.appendChild(node);
     while (this.hudToasts.children.length > 4) this.hudToasts.firstElementChild?.remove();
-    window.setTimeout(() => node.remove(), 3200);
+    window.setTimeout(() => node.remove(), duration);
   }
 
   private pushFeed(text: string, tone: string, points?: number): void {
@@ -2056,9 +2073,9 @@ export class UI {
   }
 
   private updateTransients(dt: number): void {
-    if (this.briefingTimer > 0) {
-      this.briefingTimer -= dt;
-      if (this.briefingTimer <= 0) this.hudBriefing.classList.remove("briefing--show");
+    if (this.briefingUntil > 0 && performance.now() >= this.briefingUntil) {
+      this.briefingUntil = 0;
+      this.hudBriefing.classList.remove("briefing--show");
     }
     const sub = this.subtitleCurrent;
     if (sub) {

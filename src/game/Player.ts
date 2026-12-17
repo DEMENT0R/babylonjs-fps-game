@@ -112,6 +112,7 @@ export class Player {
   private aspect = 16 / 9;
   private baseFov = (65 * Math.PI) / 180;
   private screenShakeEnabled = true;
+  private damageTakenMultiplier = 1;
 
   constructor(
     camera: FreeCamera,
@@ -134,6 +135,7 @@ export class Player {
     this.invertY = settings.invertY;
     this.horizontalFov = settings.fov;
     this.screenShakeEnabled = settings.screenShake;
+    this.damageTakenMultiplier = settings.difficulty === "easy" ? 0.65 : settings.difficulty === "hard" ? 1.3 : 1;
     this.aspect = Math.max(0.5, aspect);
     const vFov = 2 * Math.atan(Math.tan((this.horizontalFov * DEG) / 2) / this.aspect);
     // Allow the full 70–120° horizontal settings range on 16:9 (120° ≈ 94.5° vertical).
@@ -307,9 +309,10 @@ export class Player {
     if (this.dead || amount <= 0) return;
     if (kind !== "hazard" && this.invulnerable > 0) return;
 
-    const absorbed = Math.min(this.armor, amount * 0.6);
+    const scaled = amount * this.damageTakenMultiplier;
+    const absorbed = Math.min(this.armor, scaled * 0.6);
     this.armor -= absorbed;
-    const toHealth = amount - absorbed;
+    const toHealth = scaled - absorbed;
     this.health = Math.max(0, this.health - toHealth);
 
     const vol = kind === "hazard" ? 0.32 : clamp(0.55 + amount * 0.012, 0.55, 1);
