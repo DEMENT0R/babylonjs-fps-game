@@ -70,7 +70,7 @@ export class Enemy {
   readonly pos = new Vector3();
   readonly radius: number;
   readonly bodyRadius: number;
-  readonly maxHp: number;
+  maxHp: number;
   readonly weakPoints: WeakPointRuntime[];
   readonly bloodColor: string;
   /** Weak point, source and raw damage of the lethal hit, used for headshots, overkill gore and health drops. */
@@ -92,6 +92,7 @@ export class Enemy {
   private readonly phase: number;
   private readonly baseArmLX: number;
   private readonly baseArmRX: number;
+  private readonly speedScale: number;
 
   private spawnTimer = SPAWN_DURATION;
   private stateTimer = 0;
@@ -116,11 +117,19 @@ export class Enemy {
   private deathSpin = 0;
   private deathRollSign = 1;
 
-  constructor(scene: Scene, def: EnemyDef, spawn: { x: number; z: number; hoverHeight?: number }, callbacks: EnemyCallbacks) {
+  constructor(
+    scene: Scene,
+    def: EnemyDef,
+    spawn: { x: number; z: number; hoverHeight?: number },
+    callbacks: EnemyCallbacks,
+    scaling: { health?: number; speed?: number } = {},
+  ) {
     this.def = def;
     this.callbacks = callbacks;
-    this.maxHp = def.health;
-    this.hp = def.health;
+    const healthScale = scaling.health ?? 1;
+    this.speedScale = scaling.speed ?? 1;
+    this.maxHp = Math.max(1, Math.round(def.health * healthScale));
+    this.hp = this.maxHp;
     this.radius = def.radius;
     this.bodyRadius = Math.max(0.5, def.radius * 1.15);
     this.bloodColor = def.bloodColor ?? "#a8201a";
@@ -760,7 +769,7 @@ export class Enemy {
       dirZ /= magnitude / 1.65;
     }
     this.walkMoving = clamp(magnitude, 0, 1.4);
-    const speed = def.speed * (this.enraged ? 1.12 : 1);
+    const speed = def.speed * (this.enraged ? 1.12 : 1) * this.speedScale;
 
     if (!def.flying) {
       let nextX = this.pos.x + dirX * speed * dt;

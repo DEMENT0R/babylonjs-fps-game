@@ -19,6 +19,7 @@ import type { Player } from "./Player";
 import type { ProjectileSystem } from "./Projectiles";
 import type {
   ArenaDef,
+  ArenaRating,
   EnemyDef,
   EnemyId,
   FeedTone,
@@ -42,6 +43,9 @@ export interface ArenaCompletion {
   bestCombo: number;
   tokens: number;
   unlockWeapon: string | null;
+  rating: ArenaRating;
+  bonusTokens: number;
+  deaths: number;
 }
 
 interface PendingSpawn {
@@ -74,6 +78,8 @@ export class EncounterSystem {
   gloryKills = 0;
   chainsawKills = 0;
   bestCombo = 0;
+  /** Deaths during the current arena (fed by Game on each player death). */
+  deaths = 0;
 
   private scene!: Scene;
   private arena!: ArenaDef;
@@ -91,6 +97,8 @@ export class EncounterSystem {
   private objectiveTitle = "";
   private objectiveCooldown = 0;
   private bossBarKey = "";
+  private targetScore = 0;
+  private master = false;
 
   constructor(
     private readonly player: Player,
@@ -107,7 +115,14 @@ export class EncounterSystem {
   // -------------------------------------------------------------------------
 
   /** Clears the previous arena's actors/loot and starts a fresh encounter on the given world. */
-  startArena(arena: ArenaDef, quest: QuestDef, mission: MissionDef, arenaIndex: number, world: ArenaRuntime): void {
+  startArena(
+    arena: ArenaDef,
+    quest: QuestDef,
+    mission: MissionDef,
+    arenaIndex: number,
+    world: ArenaRuntime,
+    options: { master?: boolean } = {},
+  ): void {
     this.cleanupActors();
     this.scene = world.scene;
     this.arena = arena;
@@ -133,6 +148,14 @@ export class EncounterSystem {
     this.gloryKills = 0;
     this.chainsawKills = 0;
     this.bestCombo = 0;
+    this.deaths = 0;
+    this.master = options?.master ?? false;
+    this.targetScore = 0;
+    for (const wave of arena.waves) {
+      for (const group of wave.spawns) {
+        this.targetScore += CONTENT.enemies.get(group.enemy).score * group.count;
+      }
+    }
     this.objectiveText = "";
     this.objectiveTitle = "";
     this.objectiveCooldown = 0;
@@ -382,6 +405,7 @@ export class EncounterSystem {
       def,
       { x: spawnX, z: spawnZ, hoverHeight },
       this.createCallbacks(),
+      this.master ? { health: 1.3, speed: 1.12 } : {},
     );
     enemy.yaw = Math.atan2(this.player.pos.x - spawnX, this.player.pos.z - spawnZ);
     this.enemies.push(enemy);
@@ -779,6 +803,16 @@ export class EncounterSystem {
     this.state = "cleared";
     this.objectiveText = "Арена очищена";
     this.bus.emit("objectiveChanged", { title: this.quest.title, detail: "Арена очищена" });
+
+    // Slayer rating: score vs. the arena's par score, minus a per-death penalty.
+    const ratio = this.targetScore > 0 ? this.score / this.targetScore : 0;
+    const rank = ratio - this.deaths * 0.4;
+    let rating: ArenaRating = "C";
+    if (rank >= 1.2) rating = "S";
+    else if (rank >= 0.9) rating = "A";
+    else if (rank >= 0.55) rating = "B";
+    const bonusTokens = rating === "S" ? 2 : rating === "A" ? 1 : 0;
+
     this.completion = {
       arenaId: this.arena.id,
       kills: this.kills,
@@ -787,8 +821,11 @@ export class EncounterSystem {
       elapsed: this.elapsed,
       score: this.score,
       bestCombo: this.bestCombo,
-      tokens: this.quest.rewardTokens,
+      tokens: this.quest.rewardTokens + bonusTokens,
       unlockWeapon: this.arena.unlockWeapon ?? null,
+      rating,
+      bonusTokens,
+      deaths: this.deaths,
     };
     this.bus.emit("bossChanged", null);
     this.audio.playSfx("arenaClear", { volume: 0.9 });

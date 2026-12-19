@@ -1,13 +1,14 @@
 import type { Game } from "../core/Game";
 import type { GameSettings } from "../core/Settings";
+import { RATING_ORDER } from "../core/SaveData";
 import { CONTENT } from "../game/content";
 import { nextUpgradeCost, upgradeLevel } from "../game/loadout";
-import type { ArenaDef, EnemyId, MissionDef, QuestDef, UpgradeId, WeaponDef, WeaponId } from "../game/types";
+import type { ArenaDef, ArenaRating, EnemyId, MissionDef, QuestDef, UpgradeId, WeaponDef, WeaponId } from "../game/types";
 import { CHANGELOG_RELEASES, CREDITS, type ChangeKind } from "./about";
 import { shouldUseTouchControls, TouchControls } from "./TouchControls";
 
 type OverlayName = "none" | "menu" | "paused" | "dead" | "cleared" | "victory";
-type PanelName = "settings" | "arsenal" | "codex" | "skins" | "controls" | "changelog" | "credits" | "confirm";
+type PanelName = "settings" | "arsenal" | "codex" | "skins" | "controls" | "changelog" | "credits" | "confirm" | "master";
 type SettingsTab = "game" | "video" | "audio" | "controls" | "touch";
 type CodexTab = "enemies" | "weapons" | "world";
 type UiDirection = "up" | "down" | "left" | "right";
@@ -44,6 +45,7 @@ const PANEL_TITLES: Record<Exclude<PanelName, "confirm">, string> = {
   controls: "УПРАВЛЕНИЕ",
   changelog: "ЧЕНДЖЛОГ",
   credits: "СОЗДАТЕЛИ",
+  master: "МАСТЕР-УРОВНИ",
 };
 
 const CHANGE_LABELS: Record<ChangeKind, string> = {
@@ -51,6 +53,13 @@ const CHANGE_LABELS: Record<ChangeKind, string> = {
   fix: "ИСПРАВЛЕНО",
   content: "КОНТЕНТ",
   docs: "ДОКУМЕНТЫ",
+};
+
+const RATING_COLORS: Record<ArenaRating, string> = {
+  S: "#ffcf4d",
+  A: "#6ee76e",
+  B: "#5ea8ff",
+  C: "#9aa5ac",
 };
 
 const CODEX_TABS: { id: CodexTab; label: string }[] = [
@@ -556,6 +565,7 @@ export class UI {
               <div class="menu-nav__row">
                 <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
                 <button type="button" class="btn" data-panel="codex">КОДЕКС</button>
+                <button type="button" class="btn" data-panel="master">МАСТЕР-УРОВНИ</button>
                 <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
                 <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
                 <button type="button" class="btn" data-panel="changelog">ЧЕНДЖЛОГ</button>
@@ -583,6 +593,7 @@ export class UI {
               <button type="button" class="btn btn--skins" data-panel="skins">ТЕМЫ И СКИНЫ</button>
               <button type="button" class="btn" data-panel="settings">НАСТРОЙКИ</button>
               <button type="button" class="btn" data-panel="arsenal">АРСЕНАЛ</button>
+              <button type="button" class="btn" data-panel="master">МАСТЕР-УРОВНИ</button>
               <button type="button" class="btn" data-panel="controls">УПРАВЛЕНИЕ</button>
               <div class="modal__pair">
                 <button type="button" class="btn" data-panel="changelog">ЧЕНДЖЛОГ</button>
@@ -899,47 +910,61 @@ export class UI {
     const enc = this.game.encounter;
     const result = enc.completion;
     if (!result) return;
+    const master = this.game.isMasterLevel;
     this.closePanel();
     this.setBoss(null);
     const mission = this.currentMission;
     const arena = this.currentArena;
     const save = this.game.save.value;
-    const nextArena = CONTENT.arenaOrder[save.arenaIndex] ?? null;
+    const nextArena = master ? null : (CONTENT.arenaOrder[save.arenaIndex] ?? null);
     const sub = this.root.querySelector<HTMLElement>("#cleared-sub");
     if (sub) {
-      const nextText = result.unlockWeapon
-        ? `Открыто оружие: ${CONTENT.weapons.get(result.unlockWeapon).name}. `
-        : "";
-      const nextArenaText = nextArena ? `Далее: ${nextArena.name}.` : "Кампания пройдена — Тиран Разрушения мёртв.";
-      sub.textContent = `${mission?.title ?? ""} · ${arena?.name ?? ""}. ${nextText}${nextArenaText}`;
+      if (master) {
+        sub.textContent = `Мастер-уровень · ${mission?.title ?? ""} · ${arena?.name ?? ""}. Рейтинг ${result.rating}.`;
+      } else {
+        const nextText = result.unlockWeapon
+          ? `Открыто оружие: ${CONTENT.weapons.get(result.unlockWeapon).name}. `
+          : "";
+        const nextArenaText = nextArena ? `Далее: ${nextArena.name}.` : "Кампания пройдена — Тиран Разрушения мёртв.";
+        sub.textContent = `${mission?.title ?? ""} · ${arena?.name ?? ""}. ${nextText}${nextArenaText}`;
+      }
     }
     const stats = this.root.querySelector<HTMLElement>("#cleared-stats");
     if (stats) {
-      stats.innerHTML = this.statCards([
-        ["УБИТО", `${result.kills}`],
-        ["GLORY KILL", `${result.gloryKills}`],
-        ["БЕНЗОПИЛА", `${result.chainsawKills}`],
-        ["ВРЕМЯ", formatTime(result.elapsed)],
-        ["ЛУЧШАЯ СЕРИЯ", `×${result.bestCombo}`],
-        ["СЧЁТ", `${result.score}`],
-      ]);
+      const ratingCard = `<div class="stat-card stat-card--rating" style="--rating-color:${RATING_COLORS[result.rating]}"><span>РЕЙТИНГ</span><b>${result.rating}</b></div>`;
+      stats.innerHTML =
+        ratingCard +
+        this.statCards([
+          ["УБИТО", `${result.kills}`],
+          ["GLORY KILL", `${result.gloryKills}`],
+          ["БЕНЗОПИЛА", `${result.chainsawKills}`],
+          ["ВРЕМЯ", formatTime(result.elapsed)],
+          ["ЛУЧШАЯ СЕРИЯ", `×${result.bestCombo}`],
+          ["СЧЁТ", `${result.score}`],
+        ]);
     }
     const rewards = this.root.querySelector<HTMLElement>("#cleared-rewards");
     if (rewards) {
       const parts = [
         `<span class="reward reward--token"><b>+${result.tokens}</b> ОЧКОВ АРСЕНАЛА</span>`,
       ];
-      if (result.unlockWeapon) {
+      if (result.bonusTokens > 0) {
+        parts.push(`<span class="reward reward--rating">РЕЙТИНГ ${result.rating}: <b>+${result.bonusTokens}</b> БОНУС</span>`);
+      }
+      if (!master && result.unlockWeapon) {
         const wdef = CONTENT.weapons.get(result.unlockWeapon);
         parts.push(`<span class="reward reward--weapon">РАЗБЛОКИРОВАНО: <b>${esc(wdef.name)}</b></span>`);
       }
-      if (!nextArena) {
+      if (!master && !nextArena) {
         parts.push(`<span class="reward reward--final">ПОСЛЕДНЯЯ АРЕНА ОЧИЩЕНА</span>`);
+      }
+      if (master) {
+        parts.push(`<span class="reward reward--final">МАСТЕР-УРОВЕНЬ ПРОЙДЕН</span>`);
       }
       rewards.innerHTML = parts.join("");
     }
     const cont = this.root.querySelector<HTMLButtonElement>("#cleared-continue");
-    if (cont) cont.textContent = nextArena ? "ПРОДОЛЖИТЬ" : "К ФИНАЛУ";
+    if (cont) cont.textContent = master ? "В МЕНЮ" : nextArena ? "ПРОДОЛЖИТЬ" : "К ФИНАЛУ";
     this.setOverlay("cleared");
     this.focusSoon("cleared-continue");
     this.syncTouchVisibility();
@@ -949,6 +974,8 @@ export class UI {
     this.closePanel();
     this.setBoss(null);
     const save = this.game.save.value;
+    const counts: Record<ArenaRating, number> = { S: 0, A: 0, B: 0, C: 0 };
+    for (const rating of Object.values(save.bestRatings)) counts[rating] += 1;
     const stats = this.root.querySelector<HTMLElement>("#victory-stats");
     if (stats) {
       stats.innerHTML = this.statCards([
@@ -957,7 +984,9 @@ export class UI {
         ["БЕНЗОПИЛА", `${save.totalChainsawKills}`],
         ["ГИБЕЛИ", `${save.totalDeaths}`],
         ["ВРЕМЯ В БОЮ", formatTime(save.totalTimeSec)],
+        ["СУММАРНЫЙ СЧЁТ", `${save.totalScore}`],
         ["АРЕН ОЧИЩЕНО", `${CONTENT.arenaOrder.length} / ${CONTENT.arenaOrder.length}`],
+        ["РЕЙТИНГИ", `${counts.S}S · ${counts.A}A · ${counts.B}B · ${counts.C}C`],
       ]);
     }
     this.setHudVisible(false);
@@ -1077,6 +1106,9 @@ export class UI {
       case "credits":
         this.renderCreditsPanel();
         break;
+      case "master":
+        this.renderMasterPanel();
+        break;
       case "confirm":
         this.renderConfirmPanel();
         break;
@@ -1114,11 +1146,16 @@ export class UI {
 
   private bindPanelDelegates(): void {
     this.panelShell.addEventListener("click", (event) => {
-      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-skin],[data-ptab],[data-codex-tab],[data-codex-id],[data-upgrade],#panel-back,#settings-reset,#confirm-yes,#confirm-no") : null;
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-skin],[data-ptab],[data-codex-tab],[data-codex-id],[data-upgrade],[data-master],#panel-back,#settings-reset,#confirm-yes,#confirm-no") : null;
       if (!target) return;
       if (target.id === "panel-back") {
         this.click();
         this.closePanel();
+        return;
+      }
+      if (target.dataset.master) {
+        this.click();
+        this.game.startMasterLevel(target.dataset.master);
         return;
       }
       if (target.dataset.skin) {
@@ -1560,6 +1597,45 @@ export class UI {
       const card = this.panelShell.querySelector<HTMLElement>(`.skin-card[data-skin="${focusedSkin}"]`);
       if (card) this.setGamepadFocus(card);
     }
+  }
+
+  private ratingBadge(rating: ArenaRating | undefined): string {
+    if (!rating) return `<span class="rating-badge rating-badge--locked">—</span>`;
+    return `<span class="rating-badge rating-badge--${rating.toLowerCase()}">${rating}</span>`;
+  }
+
+  private renderMasterPanel(): void {
+    const save = this.game.save.value;
+    const missions = CONTENT.missions.list();
+    const groups = missions.map((mission) => {
+      const rows = mission.arenas
+        .map((arena) => {
+          const rating = save.bestRatings[arena.id];
+          const unlocked = Boolean(rating);
+          const play = unlocked
+            ? `<button type="button" class="btn btn--small" data-master="${esc(arena.id)}">ИГРАТЬ</button>`
+            : `<span class="master-lock">НЕ ОТКРЫТО · пройдите в кампании</span>`;
+          return `
+            <div class="master-row ${unlocked ? "" : "master-row--locked"}">
+              ${this.ratingBadge(rating)}
+              <span class="master-row__name">${esc(arena.name)}</span>
+              <span class="master-row__hint">${esc(arena.theme === "tech" ? "ОАК · tech" : arena.theme === "hell" ? "Пекло" : arena.theme === "throne" ? "Цитадель" : "Литейная")}</span>
+              ${play}
+            </div>`;
+        })
+        .join("");
+      return `<div class="master-mission"><h3 class="master-mission__title">${esc(mission.title)}</h3>${rows}</div>`;
+    }).join("");
+
+    this.panelShell.innerHTML = `
+      <div class="panel panel--master">
+        ${this.panelHeader("ПОВТОР АРЕН", PANEL_TITLES.master)}
+        <p class="panel__lead">Пройденные арены можно переигрывать как мастер-уровни: демоны получают +30% здоровья и +12% скорости, а рейтинг и очки арсенала переписываются на лучший результат. Прогресс кампании при этом не двигается.</p>
+        <div class="master-strip" id="master-strip">
+          <span>РЕЙТИНГ</span><span>S — образцово</span><span>A — отлично</span><span>B — норма</span><span>C — пройдено</span>
+        </div>
+        <div class="panel__body master-list">${groups}</div>
+      </div>`;
   }
 
   private renderControlsPanel(): void {
@@ -2278,6 +2354,13 @@ export class UI {
           );
         case "confirm":
           return firstEnabled("#confirm-yes") ?? this.gamepadFocusables(container)[0] ?? null;
+        case "master":
+          return (
+            firstEnabled("[data-master]") ??
+            firstEnabled("#panel-back") ??
+            this.gamepadFocusables(container)[0] ??
+            null
+          );
         case "controls":
         case "changelog":
         case "credits":

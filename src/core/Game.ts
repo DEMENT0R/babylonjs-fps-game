@@ -26,7 +26,7 @@ import { shouldUseTouchControls } from "../ui/TouchControls";
 import { AudioSystem } from "./Audio";
 import { EventBus } from "./EventBus";
 import { InputManager, type InputFrame } from "./Input";
-import { SaveManager } from "./SaveData";
+import { SaveManager, RATING_RANK } from "./SaveData";
 import { SettingsManager } from "./Settings";
 
 const AIM_ASSIST_CONE = (6.5 * Math.PI) / 180;
@@ -80,6 +80,7 @@ export class Game {
   wheelOpen = false;
 
   private arenaIndex = 0;
+  private masterLevel = false;
   private lastTime = 0;
   private fpsAccum = 0;
   private fpsFrames = 0;
@@ -432,7 +433,7 @@ export class Game {
 
     this.state = "playing";
     this.ui.beginArena(mission, arena, quest);
-    this.encounter.startArena(arena, quest, mission, index, this.world);
+    this.encounter.startArena(arena, quest, mission, index, this.world, { master: this.masterLevel });
 
     this.audio.setPaused(false);
     this.audio.setDuck(1);
@@ -461,6 +462,7 @@ export class Game {
 
   startNew(): void {
     this.audio.unlock();
+    this.masterLevel = false;
     this.save.resetCampaign();
     this.player.applyLoadout(computeStats(this.save.value.upgrades));
     this.player.resetForNewCampaign();
@@ -472,12 +474,31 @@ export class Game {
     const save = this.save.value;
     if (!save.hasProgress || save.completed) return;
     this.audio.unlock();
+    this.masterLevel = false;
     const index = Math.max(0, Math.min(CONTENT.arenaOrder.length - 1, save.arenaIndex));
     this.player.applyLoadout(computeStats(save.upgrades));
     this.player.resetForNewCampaign();
     this.player.armor = Math.min(this.player.maxArmor, Math.max(25, this.player.armor));
     this.weapons.setUnlocked(save.unlockedWeapons, true);
     this.loadArena(index);
+  }
+
+  /** Replays a cleared arena as a Master Level: tougher demons, rating chase, token farm. */
+  startMasterLevel(arenaId: string): void {
+    const arena = CONTENT.arenas.find(arenaId);
+    if (!arena || !this.save.value.bestRatings[arenaId]) return;
+    this.audio.unlock();
+    this.masterLevel = true;
+    const index = CONTENT.arenaIndex(arenaId);
+    this.player.applyLoadout(computeStats(this.save.value.upgrades));
+    this.player.resetForNewCampaign();
+    this.player.armor = Math.min(this.player.maxArmor, Math.max(25, this.player.armor));
+    this.weapons.setUnlocked(this.save.value.unlockedWeapons, true);
+    this.loadArena(index);
+  }
+
+  get isMasterLevel(): boolean {
+    return this.masterLevel;
   }
 
   restartArena(): void {
@@ -501,7 +522,7 @@ export class Game {
 
     this.state = "playing";
     this.ui.beginArena(mission, arena, quest);
-    this.encounter.startArena(arena, quest, mission, this.arenaIndex, this.world);
+    this.encounter.startArena(arena, quest, mission, this.arenaIndex, this.world, { master: this.masterLevel });
 
     this.audio.setPaused(false);
     this.audio.setDuck(1);
@@ -555,6 +576,7 @@ export class Game {
     this.save.update((save) => {
       save.totalDeaths += 1;
     });
+    this.encounter.deaths += 1;
     this.audio.setDuck(0.55);
     this.audio.setIntensity(0.08);
     this.ui.showDeath();
@@ -579,16 +601,23 @@ export class Game {
       const id = result.unlockWeapon as WeaponId;
       if (!unlocked.includes(id)) unlocked.push(id);
     }
+    const arenaId = result.arenaId;
+    const currentBest = this.save.value.bestRatings[arenaId];
+    const improve = !currentBest || RATING_RANK[result.rating] > RATING_RANK[currentBest];
     this.save.update((save) => {
-      save.hasProgress = true;
       save.tokens += result.tokens;
-      save.unlockedWeapons = unlocked;
-      save.arenaIndex = nextIndex;
       save.totalKills += result.kills;
       save.totalGloryKills += result.gloryKills;
       save.totalChainsawKills += result.chainsawKills;
       save.totalTimeSec += result.elapsed;
-      save.completed = finalArena;
+      save.totalScore += result.score;
+      if (improve) save.bestRatings[arenaId] = result.rating;
+      if (!this.masterLevel) {
+        save.hasProgress = true;
+        save.unlockedWeapons = unlocked;
+        save.arenaIndex = nextIndex;
+        save.completed = finalArena;
+      }
     });
     this.ui.showArenaComplete();
   }
@@ -596,6 +625,11 @@ export class Game {
   proceedAfterClear(): void {
     if (this.state !== "cleared") return;
     this.audio.unlock();
+    if (this.masterLevel) {
+      this.masterLevel = false;
+      this.goToMenu();
+      return;
+    }
     const next = this.save.value.arenaIndex;
     if (next >= CONTENT.arenaOrder.length) {
       this.enterVictory();
@@ -625,6 +659,7 @@ export class Game {
   goToMenu(): void {
     if (this.state === "menu") return;
     this.wheelOpen = false;
+    this.masterLevel = false;
     this.state = "menu";
     this.input.setCapture(false);
     this.input.exitPointerLock();

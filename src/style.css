@@ -2296,6 +2296,124 @@ kbd {
   color: #ffd9a8;
 }
 
+/* Master levels */
+.master-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 4px 0 14px;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.master-strip span:first-child {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.master-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.master-mission__title {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.master-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border-left: 2px solid rgba(255, 255, 255, 0.12);
+}
+
+.master-row--locked {
+  opacity: 0.55;
+}
+
+.master-row__name {
+  flex: 1 1 auto;
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  color: #fff;
+  text-transform: uppercase;
+}
+
+.master-row__hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.master-lock {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rating-badge {
+  flex: 0 0 auto;
+  min-width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 17px;
+  color: #101012;
+  background: #9aa5ac;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+
+.rating-badge--locked {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+}
+
+.rating-badge--s { background: #ffcf4d; }
+.rating-badge--a { background: #6ee76e; }
+.rating-badge--b { background: #5ea8ff; }
+.rating-badge--c { background: #9aa5ac; }
+
+.stat-card--rating {
+  border-left-color: var(--rating-color) !important;
+}
+
+.stat-card--rating b {
+  color: var(--rating-color);
+}
+
+.reward--rating {
+  border-color: rgba(255, 207, 77, 0.5);
+  background: rgba(200, 150, 40, 0.16);
+}
+
+.reward--rating b {
+  color: #ffcf4d;
+  font-size: 15px;
+}
+
 @media (max-width: 900px) {
   .skin-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,5 +1,9 @@
 import { CONTENT } from "../game/content";
-import type { UpgradeId, WeaponId } from "../game/types";
+import type { ArenaRating, UpgradeId, WeaponId } from "../game/types";
+
+/** Ranking used to keep only the best rating per arena (S > A > B > C). */
+export const RATING_RANK: Record<ArenaRating, number> = { S: 3, A: 2, B: 1, C: 0 };
+export const RATING_ORDER: ArenaRating[] = ["S", "A", "B", "C"];
 
 export interface CampaignSave {
   version: 1;
@@ -14,7 +18,10 @@ export interface CampaignSave {
   totalGloryKills: number;
   totalChainsawKills: number;
   totalTimeSec: number;
+  totalScore: number;
   completed: boolean;
+  /** Best arena rating per cleared arena id; doubles as the Master Levels unlock list. */
+  bestRatings: Record<string, ArenaRating>;
 }
 
 const STORAGE_KEY = "eternal-frontier.campaign.v1";
@@ -33,7 +40,9 @@ export function freshCampaign(): CampaignSave {
     totalGloryKills: 0,
     totalChainsawKills: 0,
     totalTimeSec: 0,
+    totalScore: 0,
     completed: false,
+    bestRatings: {},
   };
 }
 
@@ -64,6 +73,16 @@ function sanitize(raw: Partial<CampaignSave> | null | undefined): CampaignSave {
 
   const arenaIndex = Math.min(CONTENT.arenaOrder.length, nonNegativeInt(raw.arenaIndex));
   const totalTime = Number(raw.totalTimeSec);
+
+  const rawRatings: unknown = raw.bestRatings;
+  const bestRatings: Record<string, ArenaRating> = {};
+  if (rawRatings && typeof rawRatings === "object") {
+    for (const [id, rating] of Object.entries(rawRatings as Record<string, unknown>)) {
+      if (!CONTENT.arenas.has(id)) continue;
+      if (rating === "S" || rating === "A" || rating === "B" || rating === "C") bestRatings[id] = rating;
+    }
+  }
+
   return {
     version: 1,
     hasProgress: Boolean(raw.hasProgress),
@@ -76,7 +95,9 @@ function sanitize(raw: Partial<CampaignSave> | null | undefined): CampaignSave {
     totalGloryKills: nonNegativeInt(raw.totalGloryKills),
     totalChainsawKills: nonNegativeInt(raw.totalChainsawKills),
     totalTimeSec: Number.isFinite(totalTime) ? Math.max(0, totalTime) : 0,
+    totalScore: nonNegativeInt(raw.totalScore),
     completed: Boolean(raw.completed),
+    bestRatings,
   };
 }
 
