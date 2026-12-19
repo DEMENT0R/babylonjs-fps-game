@@ -72,6 +72,19 @@ const TEXTURE_PALETTES: Record<
     hazardB: "#141017",
     sky: { top: "#07030e", mid: "#23102f", horizon: "#6c1b3a", bottom: "#0b0610", glow: "#ff3b5f", body: "#ffb26b" },
   },
+  tech: {
+    dark: "#0d1216",
+    mid: "#1f2a32",
+    light: "#9fb6c4",
+    accent: "#3fe0d0",
+    metal: "#9fb0bb",
+    metalDark: "#0b0f13",
+    metalLight: "#e6f0f5",
+    bone: "#c8d4da",
+    hazardA: "#f5a623",
+    hazardB: "#11161a",
+    sky: { top: "#050b14", mid: "#12303c", horizon: "#2e6b6e", bottom: "#07090c", glow: "#3fe0d0", body: "#ffd9a0" },
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -713,6 +726,115 @@ function paintThrone(ctx: CanvasRenderingContext2D, size: number, surface: Surfa
   if (surface === "flesh") paintFlesh(ctx, size, seed, "#4a1530", "#a64862");
 }
 
+function paintTech(ctx: CanvasRenderingContext2D, size: number, surface: SurfaceName, seed: number): void {
+  const p = TEXTURE_PALETTES.tech;
+  const dark = hexToRgb(p.dark);
+  const base = hexToRgb(p.metal);
+  const light = hexToRgb(p.metalLight);
+  const accent = hexToRgb(p.accent);
+
+  // Circuit-board traces shared by the technical surfaces.
+  const traces = (count: number, alpha: number, color: string): void => {
+    const rand = mulberry32(seed + 23);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    for (let i = 0; i < count; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      let px = x;
+      let py = y;
+      const segments = 3 + Math.floor(rand() * 3);
+      for (let s = 0; s < segments; s++) {
+        px += (rand() - 0.5) * size * 0.3;
+        py += (rand() - 0.5) * size * 0.3;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  };
+
+  if (surface === "floor") {
+    ctx.fillStyle = p.metalDark;
+    ctx.fillRect(0, 0, size, size);
+    panelGrid(ctx, size, 4, 4, base, dark, light, seed);
+    // Holographic teal guide lanes instead of hazard bands.
+    ctx.fillStyle = rgba(accent, 0.16);
+    ctx.fillRect(0, size * 0.47, size, size * 0.055);
+    ctx.fillStyle = rgba(accent, 0.85);
+    ctx.fillRect(0, size * 0.494, size, 3);
+    traces(9, 0.3, rgba(accent, 0.25));
+    addGrain(ctx, size, 0.06, seed + 3);
+    scratches(ctx, size, 46, "#ffffff", seed + 9);
+    stains(ctx, size, 4, "rgba(20,26,32,0.5)", seed + 5);
+    return;
+  }
+  if (surface === "wall") {
+    ctx.fillStyle = p.dark;
+    ctx.fillRect(0, 0, size, size);
+    panelGrid(ctx, size, 2, 3, base, dark, light, seed + 21);
+    // Recessed horizontal conduit and a glowing service strip.
+    ctx.fillStyle = "rgba(6,10,14,0.9)";
+    ctx.fillRect(0, size * 0.33, size, 12);
+    ctx.fillStyle = rgba(accent, 0.5);
+    ctx.fillRect(0, size * 0.354, size, 4);
+    ctx.fillStyle = rgba(accent, 0.12);
+    ctx.fillRect(size * 0.06, size * 0.72, size * 0.2, 10);
+    traces(10, 0.35, rgba(accent, 0.3));
+    addGrain(ctx, size, 0.05, seed + 8);
+    scratches(ctx, size, 30, "#ffffff", seed + 2);
+    return;
+  }
+  if (surface === "metal") {
+    panelGrid(ctx, size, 2, 2, base, dark, light, seed + 12);
+    ctx.strokeStyle = rgba(accent, 0.55);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(size * 0.18, size * 0.18, size * 0.64, size * 0.64);
+    traces(8, 0.3, rgba(accent, 0.25));
+    addGrain(ctx, size, 0.06, seed + 4);
+    scratches(ctx, size, 30, "#ffffff", seed + 11);
+    return;
+  }
+  if (surface === "trim") {
+    ctx.fillStyle = p.metalDark;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = rgba(accent, 0.9);
+    for (let i = 0; i < 8; i++) {
+      const x = (i + 0.5) * (size / 8);
+      ctx.fillRect(x - size * 0.02, size * 0.2, size * 0.04, size * 0.6);
+    }
+    ctx.fillStyle = rgba(light, 0.9);
+    ctx.fillRect(0, size * 0.08, size, 4);
+    ctx.fillRect(0, size * 0.9, size, 4);
+    addGrain(ctx, size, 0.07, seed + 2);
+    return;
+  }
+  if (surface === "rock") {
+    fillNoise(
+      ctx,
+      size,
+      (nx, ny, value, secondary) => {
+        const tone = mixRgb(dark, base, value * 1.1);
+        return mixRgb(tone, light, Math.max(0, secondary - 0.6) * 0.6);
+      },
+      seed,
+    );
+    jaggedCracks(ctx, size, 12, "rgba(4,8,11,0.7)", 3, seed + 1);
+    traces(6, 0.25, rgba(accent, 0.2));
+    addGrain(ctx, size, 0.07, seed + 6);
+    return;
+  }
+  if (surface === "bone") {
+    const bone = hexToRgb(p.bone);
+    fillNoise(ctx, size, (_nx, _ny, value, secondary) => mixRgb(mixRgb(dark, bone, value * 1.15), base, secondary * 0.25), seed);
+    traces(5, 0.22, rgba(accent, 0.18));
+    addGrain(ctx, size, 0.06, seed + 4);
+    return;
+  }
+  if (surface === "flesh") paintFlesh(ctx, size, seed, "#22303a", "#7fa0ad");
+}
+
 function paintFlesh(ctx: CanvasRenderingContext2D, size: number, seed: number, darkHex: string, lightHex: string): void {
   const dark = hexToRgb(darkHex);
   const light = hexToRgb(lightHex);
@@ -855,6 +977,7 @@ function drawAlbedo(theme: ThemeName, surface: SurfaceName, size: number): HTMLC
   const seed = 1000 + theme.length * 97 + surface.length * 31;
   if (theme === "foundry") paintFoundry(ctx, size, surface, seed);
   else if (theme === "hell") paintHell(ctx, size, surface, seed);
+  else if (theme === "tech") paintTech(ctx, size, surface, seed);
   else paintThrone(ctx, size, surface, seed);
   if (surface === "lava") paintLava(ctx, size, seed + 5, false);
   return canvas;
@@ -891,6 +1014,29 @@ function drawEmissive(theme: ThemeName, surface: SurfaceName, size: number): HTM
       ctx.lineTo(cx - size * 0.04, size * 0.52);
       ctx.closePath();
       ctx.stroke();
+    }
+    return canvas;
+  }
+  if (theme === "tech" && surface === "wall") {
+    ctx.strokeStyle = "#3fe0d0";
+    ctx.lineWidth = 5;
+    for (const cx of [size * 0.3, size * 0.7]) {
+      ctx.beginPath();
+      ctx.moveTo(cx, size * 0.2);
+      ctx.lineTo(cx, size * 0.8);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#9fe8e0";
+    ctx.fillRect(size * 0.28, size * 0.46, size * 0.04, size * 0.08);
+    ctx.fillRect(size * 0.68, size * 0.46, size * 0.04, size * 0.08);
+    return canvas;
+  }
+  if (theme === "tech" && surface === "floor") {
+    ctx.fillStyle = "#3fe0d0";
+    ctx.fillRect(size * 0.04, size * 0.48, size * 0.92, 3);
+    ctx.fillStyle = "rgba(63,224,208,0.35)";
+    for (let i = 0; i < 5; i++) {
+      ctx.fillRect(size * (0.1 + i * 0.18), size * 0.48, size * 0.04, size * 0.03);
     }
     return canvas;
   }
@@ -950,7 +1096,7 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
   const canvas = makeCanvas(width, height);
   const ctx = canvas.getContext("2d")!;
   const sky = TEXTURE_PALETTES[theme].sky;
-  const rand = mulberry32(theme === "foundry" ? 931 : theme === "hell" ? 417 : 733);
+  const rand = mulberry32(theme === "foundry" ? 931 : theme === "hell" ? 417 : theme === "tech" ? 511 : 733);
 
   const background = ctx.createLinearGradient(0, 0, 0, height);
   background.addColorStop(0, sky.top);
@@ -962,7 +1108,7 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
   ctx.fillRect(0, 0, width, height);
 
   // Stars in the upper atmosphere.
-  const starCount = theme === "hell" ? 60 : theme === "throne" ? 150 : 35;
+  const starCount = theme === "hell" ? 60 : theme === "throne" ? 150 : theme === "tech" ? 220 : 35;
   for (let i = 0; i < starCount; i++) {
     const x = rand() * width;
     const y = rand() * height * 0.42;
@@ -979,7 +1125,7 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
     const ry = 18 + rand() * 50;
     const gradient = ctx.createRadialGradient(x, y, 0, x, y, rx);
     const alpha = 0.035 + rand() * 0.085;
-    gradient.addColorStop(0, theme === "throne" ? `rgba(150,60,180,${alpha})` : theme === "hell" ? `rgba(160,35,15,${alpha})` : `rgba(70,75,90,${alpha})`);
+    gradient.addColorStop(0, theme === "throne" ? `rgba(150,60,180,${alpha})` : theme === "hell" ? `rgba(160,35,15,${alpha})` : theme === "tech" ? `rgba(63,224,208,${alpha})` : `rgba(70,75,90,${alpha})`);
     gradient.addColorStop(1, "rgba(0,0,0,0)");
     ctx.save();
     ctx.translate(x, y);
@@ -1040,6 +1186,30 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
       ctx.lineTo(cx - 66 + i * 29, cy + 72);
       ctx.stroke();
     }
+  } else if (theme === "tech") {
+    // Pale Martian sun framed by a holographic data-ring.
+    const halo = ctx.createRadialGradient(cx, cy, 12, cx, cy, 210);
+    halo.addColorStop(0, "rgba(63,224,208,0.55)");
+    halo.addColorStop(0.35, "rgba(63,224,208,0.18)");
+    halo.addColorStop(1, "rgba(63,224,208,0)");
+    ctx.fillStyle = halo;
+    ctx.fillRect(cx - 220, cy - 220, 440, 440);
+    ctx.fillStyle = "#eaf6ff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(63,224,208,0.85)";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 74, -0.5, 1.4);
+    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const angle = -0.6 + i * 0.6;
+      ctx.fillStyle = "rgba(159,232,224,0.8)";
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(angle) * 74, cy + Math.sin(angle) * 74, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else {
     const halo = ctx.createRadialGradient(cx, cy, 20, cx, cy, 240);
     halo.addColorStop(0, "rgba(255,90,130,0.8)");
@@ -1080,7 +1250,7 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
   // Distant silhouettes along the horizon.
   const horizon = height * 0.74;
   const silhouette = ctx.createLinearGradient(0, horizon - 70, 0, height);
-  silhouette.addColorStop(0, theme === "hell" ? "#1a0605" : theme === "throne" ? "#0b0612" : "#0b0e12");
+  silhouette.addColorStop(0, theme === "hell" ? "#1a0605" : theme === "throne" ? "#0b0612" : theme === "tech" ? "#071014" : "#0b0e12");
   silhouette.addColorStop(1, "#030202");
   ctx.fillStyle = silhouette;
   ctx.beginPath();
@@ -1097,12 +1267,12 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
   for (let i = 0; i < 18; i++) {
     const x = rand() * width;
     const w = 8 + rand() * 22;
-    const h = 40 + rand() * (theme === "foundry" ? 95 : 150);
-    ctx.fillStyle = theme === "foundry" ? "#080b0e" : theme === "hell" ? "#160505" : "#090510";
-    if (theme === "foundry") {
+    const h = 40 + rand() * (theme === "foundry" || theme === "tech" ? 95 : 150);
+    ctx.fillStyle = theme === "foundry" ? "#080b0e" : theme === "hell" ? "#160505" : theme === "tech" ? "#071016" : "#090510";
+    if (theme === "foundry" || theme === "tech") {
       ctx.fillRect(x, horizon - h, w, h + 60);
       if (i % 3 === 0) {
-        ctx.fillStyle = "rgba(255,130,50,0.8)";
+        ctx.fillStyle = theme === "tech" ? "rgba(63,224,208,0.75)" : "rgba(255,130,50,0.8)";
         ctx.fillRect(x + w * 0.3, horizon - h - 12, w * 0.4, 10);
       }
     } else {
@@ -1115,7 +1285,16 @@ function drawSky(theme: ThemeName): HTMLCanvasElement {
     }
   }
 
-  if (theme !== "foundry") {
+  if (theme === "tech") {
+    // Drifting holographic data motes.
+    for (let i = 0; i < 110; i++) {
+      const x = rand() * width;
+      const y = rand() * height * 0.8;
+      const alpha = 0.2 + rand() * 0.6;
+      ctx.fillStyle = `rgba(63,224,208,${alpha})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  } else if (theme !== "foundry") {
     // Floating embers in the sky.
     for (let i = 0; i < 90; i++) {
       const x = rand() * width;

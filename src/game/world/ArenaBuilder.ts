@@ -520,6 +520,12 @@ export class ArenaRuntime {
           const pylon = this.addIco("cornerCrag", mats.get("rock", { uScale: 0.7, vScale: 1.2 }), px, 5.4, pz, 1.7, 6.8, 1.6, true);
           pylon.rotation.y = sx * sz * 0.4;
           this.addCone("cornerHorn", mats.get("bone", { uScale: 0.6, vScale: 1.2 }), px, 11.2, pz, 4.2, 1.1, -0.25, sx * sz * 0.4, sx * -0.25, true);
+        } else if (this.theme === "tech") {
+          const holo = this.owned(createColorMaterial(this.scene, "cornerHolo", "#3fe0d0", { emissive: "#3fe0d0", emissiveIntensity: 2.4, metallic: 0.1, roughness: 0.3 }));
+          this.addBox("techPylon", mats.get("metal", { uScale: 0.8, vScale: 3 }), px, 5.6, pz, 2.2, 11.2, 2.2, true);
+          this.addBox("techPylonGlow", holo, px, 3.2, pz, 2.32, 0.14, 0.14, false);
+          this.addBox("techPylonCap", mats.get("trim", { uScale: 0.8, vScale: 0.8 }), px, 11.4, pz, 2.5, 0.5, 2.5, true);
+          this.addSphere("techPylonOrb", holo, px, 12.6, pz, 0.7, 0.7, 0.7, false);
         } else {
           this.addBox("cornerPylon", mats.get("metal", { uScale: 0.8, vScale: 3.2 }), px, 5.8, pz, 2.4, 11.6, 2.4, true);
           this.addBox("cornerVent", mats.get("trim", { uScale: 1, vScale: 0.6 }), px, 9.4, pz, 2.6, 0.55, 2.6, true);
@@ -548,7 +554,7 @@ export class ArenaRuntime {
     }
 
     // Obstacles: collision entries plus themed visuals.
-    const accentHex = this.theme === "throne" ? "#ff3b5f" : this.theme === "hell" ? "#ff5a1f" : "#ff8a2a";
+    const accentHex = this.theme === "throne" ? "#ff3b5f" : this.theme === "hell" ? "#ff5a1f" : this.theme === "tech" ? "#3fe0d0" : "#ff8a2a";
     const accentMat = this.owned(createColorMaterial(scene, "obstacleAccent", accentHex, { emissive: accentHex, emissiveIntensity: 2.3, metallic: 0.2, roughness: 0.35 }));
     for (const def of arena.obstacles) {
       this.obstacles.push({
@@ -650,6 +656,7 @@ export class ArenaRuntime {
     void quality;
     if (this.theme === "foundry") this.dressFoundry();
     else if (this.theme === "hell") this.dressHell();
+    else if (this.theme === "tech") this.dressTech();
     else this.dressThrone();
     this.dressWallSconces();
   }
@@ -691,6 +698,55 @@ export class ArenaRuntime {
         this.addCyl("smokestackRim", glow, sx * (halfW + 2.6), 16.9, sz * (halfD + 1.8), 0.35, 1.65, 1.65, false);
       }
     }
+  }
+
+  private dressTech(): void {
+    const mats = this.library;
+    const { halfW, halfD, boundX, boundZ, scene } = this;
+    const metal = mats.get("metal", { uScale: 2.4, vScale: 1.2 });
+    const trim = mats.get("trim", { uScale: 1.6, vScale: 0.8 });
+    const holo = this.owned(createColorMaterial(scene, "techHolo", "#3fe0d0", { emissive: "#3fe0d0", emissiveIntensity: 2.5, metallic: 0.1, roughness: 0.3 }));
+    const holoHot = this.owned(createColorMaterial(scene, "techHoloHot", "#9fe8e0", { emissive: "#8ff0e6", emissiveIntensity: 3.0, metallic: 0.1, roughness: 0.3 }));
+
+    // Tall holo-projector ring rising above the far wall (reactor aperture).
+    const gateY = 10.6;
+    const gateZ = halfD + 1.0;
+    this.addTorus("techApertureRing", trim, 0, gateY, gateZ, 13.2, 0.7, PI / 2, true);
+    this.addTorus("techApertureInner", holo, 0, gateY, gateZ + 0.3, 9.4, 0.18, PI / 2, false);
+    const aperture = this.addIco("techApertureCore", holo, 0, gateY, gateZ + 0.6, 4.4, 4.4, 0.3, false);
+    aperture.rotation.z = 0.25;
+    this.addIco("techApertureHeart", holoHot, 0, gateY, gateZ + 0.35, 1.6, 1.6, 0.12, false);
+
+    // Angular service towers and light pylons outside the walls.
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        this.addCyl("techTower", metal, sx * (halfW + 2.2), 9.0, sz * (halfD + 1.6), 18, 1.6, 2.2, true);
+        this.addCyl("techTowerBand", holo, sx * (halfW + 2.2), 8.2, sz * (halfD + 1.6), 0.6, 2.35, 2.35, false);
+        this.addCyl("techTowerCap", trim, sx * (halfW + 2.2), 18.2, sz * (halfD + 1.6), 0.5, 2.6, 2.6, true);
+      }
+    }
+    // Wall service conduits with running light strips.
+    for (const side of [-1, 1]) {
+      for (const z of [-halfD * 0.42, halfD * 0.08, halfD * 0.42]) {
+        this.addBox("techConduit", metal, side * (boundX + 0.02), 3.6, z, 0.5, 7.2, 0.7, true);
+        this.addBox("techConduitStrip", holo, side * (boundX - 0.22), 3.6, z, 0.05, 2.8, 0.12, false);
+      }
+    }
+    // Suspended data-pods drifting along the skyline.
+    const pods: [number, number, number, number][] = [
+      [-halfW * 0.62, 11.5, halfD * 0.5, 1.6],
+      [halfW * 0.66, 13.0, halfD * 0.08, 1.9],
+      [-halfW * 0.2, 14.2, halfD * 0.68, 1.3],
+      [halfW * 0.3, 10.8, -halfD * 0.5, 1.7],
+    ];
+    pods.forEach(([x, y, z, size], index) => {
+      const holder = this.node(`techPod_${index}`, x, y, z);
+      const pod = this.addIco("techPod", metal, 0, 0, 0, size, size * 0.6, size, false, holder);
+      pod.rotation.set(0.2 * index, index * 0.5, 0.15);
+      this.addIco("techPodGlow", holo, 0, -size * 0.42, 0, size * 0.34, size * 0.34, size * 0.34, false, holder);
+      this.floaters.push({ node: holder, baseY: y, phase: index * 1.5, amplitude: 0.55 + (index % 2) * 0.35 });
+    });
+    void boundZ;
   }
 
   private dressHell(): void {
@@ -841,7 +897,7 @@ export class ArenaRuntime {
     const { boundX, halfD, scene } = this;
     const mats = this.library;
     const metal = mats.get("metal", { uScale: 0.6, vScale: 0.6 });
-    const emberHex = this.theme === "throne" ? "#ffb45a" : this.theme === "hell" ? "#ff6a2a" : "#ffb24a";
+    const emberHex = this.theme === "throne" ? "#ffb45a" : this.theme === "hell" ? "#ff6a2a" : this.theme === "tech" ? "#8ff0e6" : "#ffb24a";
     const flame = this.owned(createColorMaterial(scene, "sconceFlame", emberHex, { emissive: emberHex, emissiveIntensity: 3.2, metallic: 0.1, roughness: 0.3 }));
     const zs = [-halfD * 0.42, halfD * 0.08, halfD * 0.42];
     for (const sx of [-1, 1]) {

@@ -132,7 +132,7 @@ export function createContent(): ContentIndex {
         }
       }
       const hexColor = /^#[0-9a-fA-F]{6}$/;
-      const themes: Record<string, true> = { foundry: true, hell: true, throne: true };
+      const themes: Record<string, true> = { foundry: true, hell: true, throne: true, tech: true };
       for (const asset of modelAssets.list()) {
         if (!/^assets\/models\/[a-z0-9_-]+\.glb$/i.test(asset.url)) {
           throw new Error(`content: model asset "${asset.id}" has invalid url "${asset.url}"`);

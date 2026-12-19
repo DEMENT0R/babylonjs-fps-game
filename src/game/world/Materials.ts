@@ -61,6 +61,20 @@ export const THEME_PALETTES: Record<ThemeName, ThemePalette> = {
     accentColor: Color3.FromHexString("#ff3b5f"),
     emberColor: Color3.FromHexString("#ffb45a"),
   },
+  tech: {
+    clearColor: Color3.FromHexString("#05090c"),
+    fogColor: Color3.FromHexString("#0c1820"),
+    fogDensity: 0.009,
+    hemiSky: Color3.FromHexString("#bfe6f0"),
+    hemiGround: Color3.FromHexString("#0a1218"),
+    hemiIntensity: 0.72,
+    keyColor: Color3.FromHexString("#dff4ff"),
+    keyIntensity: 2.6,
+    fillColor: Color3.FromHexString("#3f8dff"),
+    fillIntensity: 0.85,
+    accentColor: Color3.FromHexString("#3fe0d0"),
+    emberColor: Color3.FromHexString("#8ff0e6"),
+  },
 };
 
 export interface SurfaceOptions {
@@ -90,9 +104,14 @@ function themeSurfaceTuning(theme: ThemeName, surface: SurfaceName): { metallic:
   if (surface === "floor") {
     if (theme === "hell") return { metallic: 0.12, roughness: 0.86 };
     if (theme === "throne") return { metallic: 0.5, roughness: 0.34 };
+    if (theme === "tech") return { metallic: 0.62, roughness: 0.34 };
     return { metallic: 0.55, roughness: 0.52 };
   }
-  if (surface === "wall" && theme === "hell") return { metallic: 0.05, roughness: 0.88 };
+  if (surface === "wall") {
+    if (theme === "hell") return { metallic: 0.05, roughness: 0.88 };
+    if (theme === "tech") return { metallic: 0.32, roughness: 0.5 };
+  }
+  if ((surface === "metal" || surface === "trim") && theme === "tech") return { metallic: 0.82, roughness: 0.28 };
   if (surface === "metal" && theme === "throne") return { metallic: 0.78, roughness: 0.34 };
   return { metallic: base.metallic, roughness: base.roughness };
 }

@@ -89,9 +89,35 @@ PALETTE = {
 }
 
 
+# Clean sci-fi "UAC tech" palette: white/chrome plating, holographic teal, amber accents.
+# Material names stay semantic roles so the runtime skin remaps them like any other asset.
+TECH_PALETTE = {
+    "flesh": ("#4a5a63", 0.34, 0.5, None, 0.0),
+    "fleshDark": ("#212a31", 0.3, 0.62, None, 0.0),
+    "fleshLight": ("#9fb6c4", 0.4, 0.4, None, 0.0),
+    "armor": ("#dfe8ec", 0.34, 0.32, None, 0.0),
+    "armorLight": ("#f5fafc", 0.6, 0.18, None, 0.0),
+    "metal": ("#8fa0ab", 0.86, 0.3, None, 0.0),
+    "metalDark": ("#1a232b", 0.7, 0.46, None, 0.0),
+    "accent": ("#f5a623", 0.72, 0.3, None, 0.0),
+    "glow": ("#3fe0d0", 0.0, 0.25, "#3fe0d0", 3.0),
+    "bone": ("#d7e2e8", 0.3, 0.45, None, 0.0),
+    "cloth": ("#16222c", 0.05, 0.86, None, 0.0),
+    "dark": ("#0a0f13", 0.4, 0.55, None, 0.0),
+    "wood": ("#2b353d", 0.06, 0.6, None, 0.0),
+}
+
+
 def materials() -> dict[str, bpy.types.Material]:
     result = {}
     for name, (color, metallic, roughness, emissive, strength) in PALETTE.items():
+        result[name] = make_material(name, color, metallic, roughness, emissive, strength)
+    return result
+
+
+def tech_materials() -> dict[str, bpy.types.Material]:
+    result = {}
+    for name, (color, metallic, roughness, emissive, strength) in TECH_PALETTE.items():
         result[name] = make_material(name, color, metallic, roughness, emissive, strength)
     return result
 
@@ -543,6 +569,204 @@ def build_cacodemon(asset_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Clean sci-fi "UAC tech" humanoids (hero / imp / hellKnight variants)
+# ---------------------------------------------------------------------------
+
+
+def build_tech_humanoid(asset_id: str, variant: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    if variant == "hero":
+        rig.scale = (1.08, 1.08, 1.08)
+        bulk = 1.06
+        sword = True
+    elif variant == "imp":
+        bulk = 0.92
+        sword = False
+    else:  # hellKnight
+        rig.scale = (1.3, 1.3, 1.3)
+        bulk = 1.2
+        sword = False
+
+    prefix = asset_id
+    torso = empty("torso", rig, (0, 0, 1.0))
+    legL = empty("legL", rig, (-0.2 * bulk, 0, 0.94))
+    legR = empty("legR", rig, (0.2 * bulk, 0, 0.94))
+    head = empty("head", torso, (0, -0.02, 0.91))
+    jaw = empty("jaw", head, (0, -0.04, -0.05))
+    armL = empty("armL", torso, (-0.4 * bulk - 0.02, 0, 0.68))
+    armR = empty("armR", torso, (0.4 * bulk + 0.02, 0, 0.68))
+
+    # Torso: angular white carapace with a glowing reactor core.
+    sphere(f"{prefix}_pelvis", torso, (0, 0, 0.0), (0.24 * bulk, 0.17, 0.15), m["armor"])
+    box(f"{prefix}_belt", torso, (0, -0.18 * bulk, 0.08), (0.24 * bulk, 0.07, 0.2), m["metal"], bevel=0.025)
+    box(f"{prefix}_abdomen", torso, (0, 0, 0.26), (0.23 * bulk, 0.15, 0.18), m["fleshDark"], bevel=0.03)
+    box(f"{prefix}_chest", torso, (0, 0, 0.55), (0.4 * bulk, 0.22 * bulk, 0.3), m["flesh"], bevel=0.05)
+    box(f"{prefix}_chest_plate", torso, (0, -0.2 * bulk, 0.58), (0.46 * bulk, 0.1, 0.3), m["armor"], rot=(rad(-4), 0, 0), bevel=0.035)
+    box(f"{prefix}_chest_plate_lower", torso, (0, -0.17 * bulk, 0.4), (0.4 * bulk, 0.08, 0.24), m["armorLight"], rot=(rad(6), 0, 0), bevel=0.03)
+    for sign in (-1, 1):
+        box(f"{prefix}_pectoral_{sign}", torso, (sign * 0.2 * bulk, -0.19 * bulk, 0.58), (0.14, 0.07, 0.22), m["armorLight"], rot=(0, 0, sign * 0.3), bevel=0.02)
+    torus(f"{prefix}_core_ring", torso, (0, -0.28 * bulk, 0.52), 0.085, 0.016, m["accent"], rot=(PI / 2, 0, 0), major_segments=16)
+    sphere(f"{prefix}_core", torso, (0, -0.29 * bulk, 0.52), (0.08, 0.035, 0.08), m["glow"], segments=12, rings=8)
+    for sign in (-1, 1):
+        box(f"{prefix}_vent_{sign}", torso, (sign * 0.12 * bulk, 0.26 * bulk, 0.6), (0.1, 0.1, 0.24), m["metal"], rot=(0, sign * 0.3, 0), bevel=0.02)
+        cyl(f"{prefix}_vent_grill_{sign}", torso, (sign * 0.12 * bulk, 0.33 * bulk, 0.6), 0.02, 0.18, m["metalDark"], vertices=8)
+    box(f"{prefix}_backpack", torso, (0, 0.19 * bulk, 0.5), (0.32 * bulk, 0.16, 0.3), m["metalDark"], bevel=0.03)
+    for sign in (-1, 1):
+        cyl(f"{prefix}_thruster_{sign}", torso, (sign * 0.09 * bulk, 0.27 * bulk, 0.74), 0.035, 0.3, m["metal"], vertices=10)
+        cyl(f"{prefix}_thruster_tip_{sign}", torso, (sign * 0.09 * bulk, 0.27 * bulk, 0.9), 0.042, 0.05, m["glow"], vertices=10)
+    # Carapace fins along the spine.
+    for i in range(3):
+        box(f"{prefix}_fin_{i}", torso, (0, 0.21 * bulk, 0.34 + i * 0.16), (0.06, 0.2, 0.03), m["armorLight"], rot=(rad(-46), 0, 0), bevel=0.012)
+
+    if variant == "imp":
+        box(f"{prefix}_loincloth", torso, (0, -0.18 * bulk, -0.1), (0.14, 0.05, 0.3), m["cloth"], rot=(rad(8), 0, 0), bevel=0.015)
+    elif variant == "hellKnight":
+        box(f"{prefix}_tabard", torso, (0, -0.19 * bulk, -0.14), (0.2, 0.05, 0.44), m["cloth"], rot=(rad(6), 0, 0), bevel=0.02)
+        for sign in (-1, 1):
+            box(f"{prefix}_hip_plate_{sign}", torso, (sign * 0.25 * bulk, 0.0, -0.04), (0.14, 0.28, 0.24), m["armorLight"], rot=(0, 0, sign * 0.22), bevel=0.03)
+    else:
+        box(f"{prefix}_tabard", torso, (0, -0.18 * bulk, -0.14), (0.16, 0.05, 0.4), m["cloth"], rot=(rad(6), 0, 0), bevel=0.02)
+        box(f"{prefix}_chest_sigil", torso, (0, -0.28 * bulk, 0.58), (0.2, 0.025, 0.16), m["accent"], rot=(rad(-4), 0, 0), bevel=0.012)
+
+    # Legs: clean greaves.
+    for sign, leg in ((-1, legL), (1, legR)):
+        sphere(f"{prefix}_hip_{sign}", leg, (0, 0, 0), (0.15, 0.15, 0.14), m["fleshDark"])
+        cyl(f"{prefix}_thigh_{sign}", leg, (0, 0, -0.22), 0.13, 0.4, m["flesh"], radius2=0.1)
+        box(f"{prefix}_thigh_plate_{sign}", leg, (0, -0.1, -0.24), (0.17, 0.07, 0.26), m["armorLight"], rot=(rad(-4), 0, 0), bevel=0.02)
+        sphere(f"{prefix}_knee_{sign}", leg, (0, -0.03, -0.46), (0.1, 0.105, 0.1), m["armor"])
+        cyl(f"{prefix}_shin_{sign}", leg, (0, 0.01, -0.68), 0.1, 0.42, m["armor"], radius2=0.08)
+        box(f"{prefix}_greave_{sign}", leg, (0, -0.08, -0.69), (0.14, 0.06, 0.26), m["metal"], rot=(rad(-3), 0, 0), bevel=0.018)
+        box(f"{prefix}_boot_{sign}", leg, (0, -0.07, -0.92), (0.2, 0.34, 0.12), m["armorLight"], bevel=0.025)
+
+    # Head: sealed visor, no mouth; antenna fins for the hero.
+    sphere(f"{prefix}_skull", head, (0, 0, 0), (0.16, 0.17, 0.18), m["fleshDark"])
+    box(f"{prefix}_brow", head, (0, -0.03, 0.09), (0.34, 0.26, 0.12), m["armor"], bevel=0.04)
+    box(f"{prefix}_visor", head, (0, -0.17, 0.03), (0.26, 0.045, 0.05), m["glow"], bevel=0.01)
+    for sign in (-1, 1):
+        box(f"{prefix}_cheek_{sign}", head, (sign * 0.14, -0.06, -0.02), (0.06, 0.15, 0.14), m["armorLight"], bevel=0.02)
+        cyl(f"{prefix}_fin_{sign}", head, (sign * 0.17, 0.05, 0.14), 0.03, 0.22, m["accent"], rot=(rad(-22), 0, sign * 0.3), radius2=0.012)
+    if variant == "hero":
+        box(f"{prefix}_crown", head, (0, 0.02, 0.17), (0.14, 0.22, 0.08), m["armorLight"], bevel=0.025)
+    else:
+        box(f"{prefix}_jaw_guard", jaw, (0, -0.05, -0.02), (0.22, 0.16, 0.08), m["metalDark"], bevel=0.02)
+        for x in (-0.06, 0.0, 0.06):
+            cone(f"{prefix}_mandible_{x}", jaw, (x, -0.11, 0.0), 0.024, 0.08, m["bone"], vertices=6)
+
+    # Arms: plating plus an energy blade for the hero, claws otherwise.
+    for sign, arm in ((-1, armL), (1, armR)):
+        is_sword_arm = sword and sign == 1
+        sphere(f"{prefix}_shoulder_{sign}", arm, (0, 0, 0), (0.16 * bulk, 0.16 * bulk, 0.16 * bulk), m["flesh"])
+        sphere(f"{prefix}_pauldron_{sign}", arm, (sign * 0.04, 0, 0.04), (0.2 * bulk, 0.2 * bulk, 0.15 * bulk), m["armor"])
+        box(f"{prefix}_pauldron_trim_{sign}", arm, (sign * 0.05, 0, 0.13), (0.26 * bulk, 0.22 * bulk, 0.05), m["armorLight"], bevel=0.018)
+        cyl(f"{prefix}_upper_arm_{sign}", arm, (0, 0, -0.23), 0.11 * bulk, 0.34, m["flesh"], radius2=0.09 * bulk)
+        sphere(f"{prefix}_elbow_{sign}", arm, (0, -0.01, -0.42), (0.1 * bulk, 0.105, 0.1 * bulk), m["armor"])
+        cyl(f"{prefix}_forearm_{sign}", arm, (0, -0.015, -0.62), 0.11 * bulk, 0.36, m["armor"], radius2=0.09 * bulk)
+        box(f"{prefix}_bracer_{sign}", arm, (0, -0.08, -0.66), (0.17 * bulk, 0.09, 0.22), m["armorLight"], rot=(rad(-3), 0, 0), bevel=0.02)
+        sphere(f"{prefix}_fist_{sign}", arm, (0, -0.03, -0.86), (0.13 * bulk, 0.14 * bulk, 0.12 * bulk), m["armor"])
+        if is_sword_arm:
+            cyl(f"{prefix}_blade_grip", arm, (0, -0.04, -0.98), 0.038, 0.26, m["metalDark"], vertices=10)
+            box(f"{prefix}_blade_guard", arm, (0, -0.04, -1.12), (0.3, 0.06, 0.055), m["accent"], bevel=0.012)
+            box(f"{prefix}_blade", arm, (0, -0.04, -1.4), (0.11, 0.035, 0.5), m["glow"], bevel=0.01)
+            box(f"{prefix}_blade_tip", arm, (0, -0.04, -1.68), (0.05, 0.03, 0.08), m["glow"], bevel=0.008)
+        else:
+            for i, x in enumerate((-0.07, 0, 0.07)):
+                cone(f"{prefix}_claw_{sign}_{i}", arm, (x * bulk, -0.07, -0.98), 0.026, 0.16, m["bone"], rot=(PI, 0, 0), vertices=7)
+
+    add_humanoid_clips(torso, head, jaw, armL, armR, legL, legR, sword=sword)
+    export_asset(asset_id)
+
+
+def build_tech_cacodemon(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    torso = empty("torso", rig, (0, 0, 1.35))
+    jaw = empty("jaw", torso, (0, -0.5, -0.28))
+    armL = empty("armL", torso, (-0.78, 0, -0.05))
+    armR = empty("armR", torso, (0.78, 0, -0.05))
+
+    # Sleek sensor-drone body.
+    sphere(f"{asset_id}_body", torso, (0, 0, 0), (0.94, 0.84, 0.88), m["armor"])
+    sphere(f"{asset_id}_body_under", torso, (0, 0.04, -0.34), (0.72, 0.62, 0.46), m["fleshDark"])
+    torus(f"{asset_id}_equator", torso, (0, 0.05, 0.1), 0.86, 0.05, m["metal"], rot=(PI / 2, 0, 0), major_segments=24)
+    for x in (-0.52, -0.26, 0, 0.26, 0.52):
+        box(f"{asset_id}_panel_{x}", torso, (x, 0.15, 0.66 - abs(x) * 0.18), (0.16, 0.2, 0.08), m["armorLight"], rot=(rad(-18), 0, 0), bevel=0.02)
+        if x in (-0.52, 0, 0.52):
+            sphere(f"{asset_id}_node_{x}", torso, (x, 0.22, 0.78 - abs(x) * 0.12), (0.05, 0.05, 0.05), m["glow"], segments=10, rings=6)
+    for sign in (-1, 1):
+        cone(f"{asset_id}_antenna_{sign}", torso, (sign * 0.46, 0.02, 0.7), 0.09, 0.4, m["metalDark"], rot=(rad(-16), 0, sign * 0.5))
+        cyl(f"{asset_id}_antenna_tip_{sign}", torso, (sign * 0.6, 0.12, 0.86), 0.03, 0.1, m["glow"], vertices=8)
+    # Single central sensor eye with holographic iris.
+    sphere(f"{asset_id}_eye_white", torso, (0, -0.73, 0.06), (0.36, 0.17, 0.34), m["glow"], segments=20, rings=12)
+    sphere(f"{asset_id}_iris", torso, (0, -0.86, 0.06), (0.16, 0.06, 0.16), m["accent"], segments=16, rings=10)
+    sphere(f"{asset_id}_pupil", torso, (0, -0.9, 0.06), (0.06, 0.035, 0.09), m["dark"], segments=12, rings=8)
+    torus(f"{asset_id}_eye_rim", torso, (0, -0.76, 0.06), 0.38, 0.06, m["metal"], rot=(PI / 2, 0, 0), major_segments=24)
+    # Underside intake and lower clamp.
+    sphere(f"{asset_id}_mouth", torso, (0, -0.64, -0.24), (0.52, 0.26, 0.31), m["dark"])
+    for i, x in enumerate((-0.32, -0.22, -0.12, -0.02, 0.08, 0.18, 0.28, 0.38)):
+        cone(f"{asset_id}_upper_fang_{i}", torso, (x, -0.84, -0.1 - abs(x) * 0.05), 0.04, 0.16, m["bone"], rot=(PI, 0, 0), vertices=8)
+    sphere(f"{asset_id}_jaw_mass", jaw, (0, 0, 0), (0.55, 0.23, 0.3), m["fleshDark"])
+    for i, x in enumerate((-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36)):
+        cone(f"{asset_id}_lower_fang_{i}", jaw, (x, -0.28, 0.18 - abs(x) * 0.06), 0.04, 0.15, m["bone"], vertices=8)
+    box(f"{asset_id}_jaw_plate", jaw, (0, -0.26, -0.12), (0.48, 0.08, 0.12), m["armorLight"], bevel=0.02)
+    # Manipulator arms instead of tentacles.
+    for sign, arm in ((-1, armL), (1, armR)):
+        sphere(f"{asset_id}_arm_root_{sign}", arm, (0, 0, 0), (0.18, 0.18, 0.18), m["fleshDark"])
+        cyl(f"{asset_id}_arm_upper_{sign}", arm, (sign * 0.08, 0, -0.2), 0.12, 0.36, m["armor"], rot=(rad(8), sign * 0.2, 0), radius2=0.09)
+        sphere(f"{asset_id}_arm_elbow_{sign}", arm, (sign * 0.14, 0, -0.4), (0.1, 0.1, 0.1), m["armor"])
+        cyl(f"{asset_id}_arm_lower_{sign}", arm, (sign * 0.2, 0.02, -0.6), 0.08, 0.34, m["metal"], rot=(rad(-12), sign * 0.36, 0), radius2=0.05)
+        for i, x in enumerate((-0.05, 0, 0.05)):
+            cone(f"{asset_id}_claw_{sign}_{i}", arm, (sign * (0.26 + x), 0.05, -0.78), 0.04, 0.16, m["bone"], rot=(rad(-12), sign * 0.6, 0), vertices=7)
+
+    # Idle.
+    add_clip(torso, "Idle", 60, rot=[(1, (rad(-2), 0, 0)), (30, (rad(3), 0, rad(3))), (60, (rad(-2), 0, 0))],
+             loc=[(1, (0, 0, 0)), (30, (0, 0, 0.07)), (60, (0, 0, 0))])
+    add_clip(jaw, "Idle", 60, rot=[(1, (rad(3), 0, 0)), (30, (rad(9), 0, 0)), (60, (rad(3), 0, 0))])
+    add_clip(armL, "Idle", 60, rot=[(1, (rad(6), rad(6), 0)), (30, (rad(-6), rad(14), 0)), (60, (rad(6), rad(6), 0))])
+    add_clip(armR, "Idle", 60, rot=[(1, (rad(-6), rad(-6), 0)), (30, (rad(6), rad(-14), 0)), (60, (rad(-6), rad(-6), 0))])
+
+    # Walk: arms paddle, body bobs.
+    add_clip(torso, "Walk", 25, rot=[(1, (rad(4), 0, rad(3))), (7, (rad(8), 0, 0)), (13, (rad(4), 0, rad(-3))), (19, (rad(8), 0, 0)), (25, (rad(4), 0, rad(3)))],
+             loc=[(1, (0, 0, 0.02)), (7, (0, 0, 0.1)), (13, (0, 0, 0.02)), (19, (0, 0, 0.1)), (25, (0, 0, 0.02))])
+    for sign, arm in ((-1, armL), (1, armR)):
+        add_clip(arm, "Walk", 25, rot=[
+            (1, (rad(-24), sign * rad(8), 0)),
+            (7, (rad(18), sign * rad(16), 0)),
+            (13, (rad(28), sign * rad(8), 0)),
+            (19, (rad(-16), sign * rad(16), 0)),
+            (25, (rad(-24), sign * rad(8), 0)),
+        ])
+    add_clip(jaw, "Walk", 25, rot=[(1, (rad(8), 0, 0)), (13, (rad(16), 0, 0)), (25, (rad(8), 0, 0))])
+
+    # Attack: clamp opens, arms lunge.
+    add_clip(torso, "Attack", 22, rot=[
+        (1, (0, 0, 0)),
+        (7, (rad(-14), 0, rad(-5))),
+        (11, (rad(20), 0, rad(5))),
+        (16, (rad(8), 0, 0)),
+        (22, (0, 0, 0)),
+    ], loc=[(1, (0, 0, 0)), (7, (0, 0.12, 0.08)), (11, (0, -0.2, 0.02)), (16, (0, -0.06, 0)), (22, (0, 0, 0))])
+    add_clip(jaw, "Attack", 22, rot=[(1, (rad(4), 0, 0)), (7, (rad(38), 0, 0)), (11, (rad(46), 0, 0)), (16, (rad(14), 0, 0)), (22, (rad(4), 0, 0))])
+    add_clip(armL, "Attack", 22, rot=[(1, (0, rad(8), 0)), (7, (rad(-56), rad(24), 0)), (11, (rad(-78), rad(34), 0)), (16, (rad(-18), rad(18), 0)), (22, (0, rad(8), 0))])
+    add_clip(armR, "Attack", 22, rot=[(1, (0, rad(-8), 0)), (7, (rad(-56), rad(-24), 0)), (11, (rad(-78), rad(-34), 0)), (16, (rad(-18), rad(-18), 0)), (22, (0, rad(-8), 0))])
+
+    # Stagger: rolls from side to side.
+    add_clip(torso, "Stagger", 30, rot=[
+        (1, (rad(8), 0, rad(10))),
+        (10, (rad(-10), 0, rad(-14))),
+        (20, (rad(6), 0, rad(8))),
+        (30, (rad(8), 0, rad(10))),
+    ], loc=[(1, (0, 0, 0)), (10, (0, 0.05, 0.06)), (20, (0, 0, 0)), (30, (0, 0, 0))])
+    add_clip(jaw, "Stagger", 30, rot=[(1, (rad(35), 0, 0)), (10, (rad(25), 0, 0)), (20, (rad(38), 0, 0)), (30, (rad(35), 0, 0))])
+    add_clip(armL, "Stagger", 30, rot=[(1, (rad(-24), rad(48), 0)), (10, (rad(12), rad(26), 0)), (20, (rad(-18), rad(42), 0)), (30, (rad(-24), rad(48), 0))])
+    add_clip(armR, "Stagger", 30, rot=[(1, (rad(24), rad(-48), 0)), (10, (rad(-12), rad(-26), 0)), (20, (rad(18), rad(-42), 0)), (30, (rad(24), rad(-48), 0))])
+
+    export_asset(asset_id)
+
+
+# ---------------------------------------------------------------------------
 # Environment props
 # ---------------------------------------------------------------------------
 
@@ -671,6 +895,104 @@ def env_brazier(asset_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Clean sci-fi "UAC tech" environment props
+# ---------------------------------------------------------------------------
+
+
+def env_tech_pillar(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    box(f"{asset_id}_base", rig, (0, 0, 0.14), (1.15, 1.15, 0.28), m["metalDark"], bevel=0.03)
+    box(f"{asset_id}_shaft", rig, (0, 0, 1.6), (0.62, 0.62, 2.4), m["armor"], bevel=0.04)
+    for sign in (-1, 1):
+        box(f"{asset_id}_strip_{sign}", rig, (sign * 0.34, -0.02, 1.6), (0.06, 0.08, 2.2), m["glow"], bevel=0.01)
+    box(f"{asset_id}_capital", rig, (0, 0, 2.92), (1.05, 1.05, 0.22), m["metalDark"], bevel=0.03)
+    torus(f"{asset_id}_holo_ring", rig, (0, 0, 3.2), 0.7, 0.05, m["glow"], rot=(PI / 2, 0, 0), major_segments=24)
+    sphere(f"{asset_id}_orb", rig, (0, 0, 3.2), (0.22, 0.22, 0.24), m["accent"], segments=16, rings=10)
+    export_asset(asset_id)
+
+
+def env_tech_barrier(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    for sign in (-1, 1):
+        box(f"{asset_id}_foot_{sign}", rig, (sign * 1.05, 0, 0.1), (0.4, 1.1, 0.2), m["metalDark"], bevel=0.03)
+        box(f"{asset_id}_post_{sign}", rig, (sign * 0.95, 0.08, 0.7), (0.22, 0.32, 1.05), m["armor"], rot=(rad(-8), 0, 0), bevel=0.03)
+        sphere(f"{asset_id}_cap_{sign}", rig, (sign * 0.95, 0.14, 1.24), (0.18, 0.18, 0.18), m["accent"], segments=12, rings=8)
+    box(f"{asset_id}_plate", rig, (0, -0.2, 0.72), (2.45, 0.14, 0.78), m["armorLight"], rot=(rad(-10), 0, 0), bevel=0.04)
+    box(f"{asset_id}_glow_strip", rig, (0, -0.3, 0.84), (1.7, 0.045, 0.08), m["glow"], bevel=0.012)
+    box(f"{asset_id}_glow_strip_low", rig, (0, -0.27, 0.52), (1.2, 0.045, 0.05), m["glow"], bevel=0.01)
+    box(f"{asset_id}_top_rail", rig, (0, 0.0, 1.05), (1.95, 0.4, 0.12), m["metalDark"], bevel=0.025)
+    for x in (-0.66, 0, 0.66):
+        box(f"{asset_id}_chevron_{x}", rig, (x, -0.29, 0.72), (0.3, 0.04, 0.1), m["accent"], rot=(0, rad(26), 0), bevel=0.012)
+    export_asset(asset_id)
+
+
+def env_tech_cover(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    box(f"{asset_id}_base", rig, (0, 0, 0.12), (2.6, 0.9, 0.24), m["metalDark"], bevel=0.035)
+    box(f"{asset_id}_shield", rig, (0, -0.1, 0.7), (2.1, 0.22, 1.02), m["armor"], rot=(rad(-13), 0, 0), bevel=0.04)
+    box(f"{asset_id}_face", rig, (0, -0.26, 0.74), (1.8, 0.08, 0.66), m["armorLight"], rot=(rad(-13), 0, 0), bevel=0.03)
+    box(f"{asset_id}_glow", rig, (0, -0.32, 0.88), (1.3, 0.04, 0.08), m["glow"], rot=(rad(-13), 0, 0), bevel=0.012)
+    box(f"{asset_id}_accent_band", rig, (0, -0.33, 0.58), (1.5, 0.04, 0.06), m["accent"], rot=(rad(-13), 0, 0), bevel=0.01)
+    for sign in (-1, 1):
+        box(f"{asset_id}_brace_{sign}", rig, (sign * 0.98, 0.26, 0.44), (0.18, 0.5, 0.7), m["metal"], rot=(rad(24), 0, 0), bevel=0.03)
+        box(f"{asset_id}_wing_{sign}", rig, (sign * 1.14, -0.05, 0.68), (0.2, 0.46, 0.78), m["metalDark"], rot=(rad(-10), 0, sign * 0.12), bevel=0.03)
+    export_asset(asset_id)
+
+
+def env_tech_crate(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    box(f"{asset_id}_body", rig, (0, 0, 0.62), (1.1, 1.1, 1.12), m["armor"], bevel=0.05)
+    box(f"{asset_id}_lid", rig, (0, 0, 1.17), (1.18, 1.18, 0.12), m["armorLight"], bevel=0.03)
+    box(f"{asset_id}_base", rig, (0, 0, 0.07), (1.16, 1.16, 0.14), m["metalDark"], bevel=0.03)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            box(f"{asset_id}_corner_{sx}_{sy}", rig, (sx * 0.5, sy * 0.5, 0.62), (0.12, 0.12, 1.0), m["metal"], bevel=0.02)
+    box(f"{asset_id}_panel", rig, (0, -0.57, 0.64), (0.78, 0.07, 0.7), m["metalDark"], bevel=0.03)
+    box(f"{asset_id}_glow", rig, (0, -0.62, 0.76), (0.38, 0.035, 0.08), m["glow"], bevel=0.01)
+    box(f"{asset_id}_accent", rig, (0, 0, 1.22), (0.66, 0.66, 0.04), m["accent"], bevel=0.008)
+    torus(f"{asset_id}_handle", rig, (0, 0, 1.28), 0.22, 0.035, m["metal"], rot=(0, PI / 2, 0))
+    export_asset(asset_id)
+
+
+def env_tech_console(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    box(f"{asset_id}_step_low", rig, (0, 0, 0.1), (2.1, 2.1, 0.2), m["metalDark"], bevel=0.035)
+    box(f"{asset_id}_step_mid", rig, (0, 0, 0.32), (1.7, 1.7, 0.24), m["armor"], bevel=0.035)
+    box(f"{asset_id}_deck", rig, (0, 0, 0.6), (1.5, 1.5, 0.3), m["armorLight"], rot=(rad(8), 0, 0), bevel=0.04)
+    box(f"{asset_id}_screen", rig, (0, 0.12, 0.86), (1.1, 0.05, 0.62), m["glow"], rot=(rad(-14), 0, 0), bevel=0.012)
+    box(f"{asset_id}_screen_bezel", rig, (0, 0.07, 0.84), (1.24, 0.04, 0.7), m["metalDark"], rot=(rad(-14), 0, 0), bevel=0.01)
+    for sign in (-1, 1):
+        box(f"{asset_id}_panel_{sign}", rig, (sign * 0.55, 0.12, 0.62), (0.5, 0.05, 0.42), m["accent"], rot=(rad(8), 0, sign * 0.12), bevel=0.012)
+    for sign in (-1, 1):
+        box(f"{asset_id}_post_{sign}", rig, (sign * 0.68, 0.02, 0.05), (0.14, 0.5, 0.14), m["metal"], bevel=0.02)
+        sphere(f"{asset_id}_post_orb_{sign}", rig, (sign * 0.68, 0.3, 0.05), (0.1, 0.1, 0.1), m["glow"], segments=10, rings=6)
+    export_asset(asset_id)
+
+
+def env_tech_hologram(asset_id: str) -> None:
+    reset_scene()
+    m = tech_materials()
+    rig = empty("rig")
+    cyl(f"{asset_id}_foot", rig, (0, 0, 0.08), 0.4, 0.16, m["metalDark"], radius2=0.34, vertices=12)
+    cyl(f"{asset_id}_stem", rig, (0, 0, 0.4), 0.16, 0.5, m["armor"], radius2=0.12, vertices=12)
+    torus(f"{asset_id}_rim", rig, (0, 0, 0.76), 0.4, 0.06, m["accent"], major_segments=20)
+    cyl(f"{asset_id}_emitter", rig, (0, 0, 0.8), 0.18, 0.12, m["metalDark"], radius2=0.26, vertices=16)
+    for i, (x, y) in enumerate(((-0.14, 0.05), (0.14, 0.08), (0.0, -0.13))):
+        cone(f"{asset_id}_beam_{i}", rig, (x, y, 1.1), 0.1, 0.5 - i * 0.05, m["glow"], rot=(y * 0.8, -x * 1.2, 0), vertices=8)
+    export_asset(asset_id)
+
+
+# ---------------------------------------------------------------------------
 # Export + validation
 # ---------------------------------------------------------------------------
 
@@ -728,6 +1050,16 @@ def main() -> None:
     env_altar("env_altar")
     env_crate("env_crate")
     env_brazier("env_brazier")
+    build_tech_humanoid("hero_uac", "hero")
+    build_tech_humanoid("mob_imp_uac", "imp")
+    build_tech_humanoid("mob_hellknight_uac", "hellKnight")
+    build_tech_cacodemon("mob_cacodemon_uac")
+    env_tech_pillar("env_tech_pillar")
+    env_tech_barrier("env_tech_barrier")
+    env_tech_cover("env_tech_cover")
+    env_tech_crate("env_tech_crate")
+    env_tech_console("env_tech_console")
+    env_tech_hologram("env_tech_hologram")
     print("[assets] done")
 
 

@@ -1,4 +1,5 @@
-export type ThemeName = "foundry" | "hell" | "throne";
+export type ThemeName = "foundry" | "hell" | "throne" | "tech";
+export type ArenaRating = "S" | "A" | "B" | "C";
 export type SkinMaterialRole =
   | "flesh"
   | "fleshDark"
