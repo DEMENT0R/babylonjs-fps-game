@@ -18,7 +18,7 @@ export const WEAPONS: WeaponDef[] = [
     viewmodel: "shotgun",
     ammoType: "shells",
     ammoCost: 1,
-    auto: false,
+    auto: true,
     fireRate: 1.15,
     kind: "hitscan",
     pellets: 9,
