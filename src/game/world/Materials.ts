@@ -244,6 +244,10 @@ export interface ColorMaterialOptions {
   backFaceCulling?: boolean;
   /** Semantic role used by skins to recolor this material; inferred from the name when omitted. */
   role?: SkinMaterialRole;
+  /** Marks weapon viewmodel materials so skins resolve their `weapon` palette first. */
+  weapon?: boolean;
+  /** When false, the material is left untouched by skin palettes (e.g. warm muzzle flash). */
+  recolor?: boolean;
 }
 
 /** Creates a unique untextured PBR material (for models, pickups, effects). */
@@ -278,7 +282,9 @@ export function createColorMaterial(
     material.needDepthPrePass = true;
   }
   const role = inferMaterialRole(name, { role: options.role, emissive: explicitEmissive });
-  bindColorMaterial(material, role, albedo, explicitEmissive, baseEmissive, selfLit);
+  if (options.recolor !== false) {
+    bindColorMaterial(material, role, albedo, explicitEmissive, baseEmissive, selfLit, options.weapon === true);
+  }
   return material;
 }
 

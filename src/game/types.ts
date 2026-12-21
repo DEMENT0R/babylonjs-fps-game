@@ -77,6 +77,8 @@ export interface SkinDef {
   tags: string[];
   /** Material role overrides for procedural and glTF materials. Undefined roles keep authored colors. */
   palette: Partial<Record<SkinMaterialRole, string>>;
+  /** Weapon viewmodel material overrides; resolves before `palette`, then authored colors. */
+  weapon?: Partial<Record<SkinMaterialRole, string>>;
   arena?: SkinArenaOverride;
   models?: SkinModelOverrides;
 }

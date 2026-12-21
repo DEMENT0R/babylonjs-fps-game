@@ -23,6 +23,8 @@ export interface SkinMaterialState {
   /** Explicit emissive input (glow material) vs. subtle self-lit derived from albedo. */
   emissiveExplicit: boolean;
   selfLit: number;
+  /** Weapon viewmodel material: skins resolve their dedicated `weapon` palette first. */
+  weapon?: boolean;
 }
 
 const ROLE_LIST: SkinMaterialRole[] = [
@@ -114,7 +116,7 @@ function readMetadata(material: PBRMaterial): SkinMaterialState | null {
 export function applySkinToMaterial(material: PBRMaterial, skin: SkinDef = activeSkin): void {
   const state = readMetadata(material);
   if (!state) return;
-  const mappedHex = skin.palette[state.role];
+  const mappedHex = (state.weapon ? skin.weapon?.[state.role] : undefined) ?? skin.palette[state.role];
   const color = mappedHex ? Color3.FromHexString(mappedHex) : state.baseColor;
   material.albedoColor.copyFrom(color);
   if (state.emissiveExplicit) {
@@ -133,6 +135,7 @@ export function bindColorMaterial(
   emissiveExplicit: boolean,
   baseEmissive: Color3,
   selfLit: number,
+  weapon = false,
   skin: SkinDef = activeSkin,
 ): void {
   writeMetadata(material, {
@@ -141,6 +144,7 @@ export function bindColorMaterial(
     baseEmissive: baseEmissive.clone(),
     emissiveExplicit,
     selfLit,
+    weapon,
   });
   applySkinToMaterial(material, skin);
 }

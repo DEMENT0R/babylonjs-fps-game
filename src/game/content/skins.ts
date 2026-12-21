@@ -42,6 +42,15 @@ export const SKINS: SkinDef[] = [
       dark: "#0e1720",
       wood: "#2b3a46",
     },
+    weapon: {
+      metal: "#9fc6dc",
+      metalDark: "#2e4a5f",
+      dark: "#0e1720",
+      wood: "#2b3a46",
+      cloth: "#26384a",
+      accent: "#8fe7ff",
+      glow: "#5fdcff",
+    },
     arena: {
       grade: { hue: 186, saturation: 0.88, brightness: 1, tint: "#e2f4ff" },
       biomes: {
@@ -119,6 +128,15 @@ export const SKINS: SkinDef[] = [
       cloth: "#3c1522",
       dark: "#0d1115",
       wood: "#3a281d",
+    },
+    weapon: {
+      metal: "#4a5c5c",
+      metalDark: "#1b242a",
+      dark: "#0d1115",
+      wood: "#3a281d",
+      cloth: "#1c242b",
+      accent: "#c9a227",
+      glow: "#62ffb2",
     },
     arena: {
       grade: { hue: 92, saturation: 0.9, brightness: 0.94, tint: "#dfffe9" },
@@ -213,6 +231,15 @@ export const SKINS: SkinDef[] = [
       cloth: "#16222c",
       dark: "#0a0f13",
       wood: "#2b353d",
+    },
+    weapon: {
+      metal: "#e8f0f4",
+      metalDark: "#3a4a55",
+      dark: "#0a0f13",
+      wood: "#2b353d",
+      cloth: "#dfe8ec",
+      accent: "#f5a623",
+      glow: "#3fe0d0",
     },
     arena: {
       grade: { hue: 0, saturation: 0.86, brightness: 1.02, tint: "#d8f0f2" },
