@@ -133,6 +133,7 @@ export function createContent(): ContentIndex {
       }
       const hexColor = /^#[0-9a-fA-F]{6}$/;
       const themes: Record<string, true> = { foundry: true, hell: true, throne: true, tech: true };
+      const weaponStyles: Record<string, true> = { classic: true, cryo: true, reforged: true, uac: true };
       for (const asset of modelAssets.list()) {
         if (!/^assets\/models\/[a-z0-9_-]+\.glb$/i.test(asset.url)) {
           throw new Error(`content: model asset "${asset.id}" has invalid url "${asset.url}"`);
@@ -140,6 +141,7 @@ export function createContent(): ContentIndex {
       }
       for (const skin of skins.list()) {
         if (!hexColor.test(skin.accent)) throw new Error(`content: skin "${skin.id}" has invalid accent`);
+        if (skin.weaponStyle && !weaponStyles[skin.weaponStyle]) throw new Error(`content: skin "${skin.id}" has invalid weaponStyle`);
         for (const color of skin.preview) {
           if (!hexColor.test(color)) throw new Error(`content: skin "${skin.id}" has invalid preview color`);
         }

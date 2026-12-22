@@ -79,6 +79,8 @@ export interface SkinDef {
   palette: Partial<Record<SkinMaterialRole, string>>;
   /** Weapon viewmodel material overrides; resolves before `palette`, then authored colors. */
   weapon?: Partial<Record<SkinMaterialRole, string>>;
+  /** Weapon viewmodel geometry style (theme silhouette accents); defaults to `classic`. */
+  weaponStyle?: WeaponStyle;
   arena?: SkinArenaOverride;
   models?: SkinModelOverrides;
 }
@@ -113,6 +115,8 @@ export interface ModelAssetDef {
 export type AmmoType = "shells" | "bullets" | "cells" | "rockets";
 export type WeaponId = "shotgun" | "heavyCannon" | "plasma" | "superShotgun" | "rocket";
 export type WeaponViewModel = "shotgun" | "cannon" | "plasma" | "superShotgun" | "rocket";
+/** Procedural weapon silhouette variant selected per skin (`SkinDef.weaponStyle`). */
+export type WeaponStyle = "classic" | "cryo" | "reforged" | "uac";
 export type EnemyId = "imp" | "zombie" | "cacodemon" | "hellKnight" | "mancubus" | "tyrant";
 export type ItemId =
   | "healthSmall"

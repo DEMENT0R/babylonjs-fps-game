@@ -291,6 +291,7 @@ export class Game {
     await modelAssets.preloadForSkin(this.scene, skin);
     if (token !== this.skinToken) return;
     applySkinToScene(this.scene, skin);
+    this.weapons.applySkin();
     if (this.state === "menu") {
       this.buildMenuWorld();
       return;

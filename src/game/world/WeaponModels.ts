@@ -1,5 +1,5 @@
 import { Mesh, MeshBuilder, PBRMaterial, Scene, TransformNode } from "@babylonjs/core";
-import type { WeaponViewModel } from "../types";
+import type { WeaponStyle, WeaponViewModel } from "../types";
 import { createColorMaterial, type ColorMaterialOptions } from "./Materials";
 
 export interface WeaponModel {
@@ -307,28 +307,113 @@ function buildRocket(kit: GunKit, m: GunMats): WeaponModel {
   return { root, muzzle, flash, rest: { x: 0.33, y: -0.34, z: 0.54 }, scale: 0.94 };
 }
 
-export function createWeaponModel(scene: Scene, kind: WeaponViewModel): WeaponModel {
-  const kit = new GunKit(scene);
+// ---------------------------------------------------------------------------
+// Theme geometry accents. Each skin's `weaponStyle` adds a signature silhouette
+// on top of the shared base body; the decorations reuse the per-weapon GunMats,
+// which the active skin's `weapon` palette recolors as usual.
+// ---------------------------------------------------------------------------
+
+interface WeaponAnchor {
+  /** Barrel center height. */
+  barrelY: number;
+  /** Barrel span along +Z (downrange). */
+  barrelFrom: number;
+  barrelTo: number;
+  /** Barrel radius (decorations hug the tube surface). */
+  radius: number;
+  /** Receiver/body half-width (side-mounted accents). */
+  bodyWidth: number;
+}
+
+function anchorFor(kind: WeaponViewModel): WeaponAnchor {
   switch (kind) {
-    case "shotgun": {
-      const mats = createMats(scene, "vm_shotgun", "#ff9d2e");
-      return buildShotgun(kit, mats);
-    }
-    case "cannon": {
-      const mats = createMats(scene, "vm_cannon", "#5ac8ff");
-      return buildCannon(kit, mats);
-    }
-    case "plasma": {
-      const mats = createMats(scene, "vm_plasma", "#56d7ff");
-      return buildPlasma(kit, mats);
-    }
-    case "superShotgun": {
-      const mats = createMats(scene, "vm_superShotgun", "#ff9d2e");
-      return buildSuperShotgun(kit, mats);
-    }
-    case "rocket": {
-      const mats = createMats(scene, "vm_rocket", "#5ac8ff");
-      return buildRocket(kit, mats);
-    }
+    case "shotgun": return { barrelY: 0.05, barrelFrom: 0.24, barrelTo: 0.76, radius: 0.025, bodyWidth: 0.05 };
+    case "cannon": return { barrelY: 0.038, barrelFrom: 0.29, barrelTo: 0.79, radius: 0.028, bodyWidth: 0.055 };
+    case "plasma": return { barrelY: 0.02, barrelFrom: 0.25, barrelTo: 0.71, radius: 0.035, bodyWidth: 0.06 };
+    case "superShotgun": return { barrelY: 0.045, barrelFrom: 0.22, barrelTo: 0.78, radius: 0.031, bodyWidth: 0.09 };
+    case "rocket": return { barrelY: 0.03, barrelFrom: -0.19, barrelTo: 0.79, radius: 0.1, bodyWidth: 0.1 };
   }
+}
+
+function applyCryo(kit: GunKit, root: TransformNode, m: GunMats, a: WeaponAnchor): void {
+  const span = a.barrelTo - a.barrelFrom;
+  for (let i = 0; i < 3; i++) {
+    const z = a.barrelFrom + span * (0.22 + 0.28 * i);
+    kit.box("iceShard", root, m.glow, 0, a.barrelY + a.radius + 0.05, z, 0.016, 0.08, 0.2, -0.5, 0, 0);
+    kit.box("iceRidge", root, m.steel, 0, a.barrelY + a.radius + 0.028, z - 0.015, 0.026, 0.05, 0.18, -0.5, 0, 0);
+  }
+  for (let i = 0; i < 4; i++) {
+    const z = -0.02 + i * 0.03;
+    const r = (i - 1.5) * 0.42;
+    kit.box("iceCrystal", root, m.glow, 0, -0.16, z, 0.014, 0.06, 0.1, 0, 0, r);
+  }
+  kit.box("frostRailL", root, m.dark, -a.bodyWidth - 0.005, a.barrelY - 0.015, a.barrelFrom + span * 0.45, 0.007, 0.018, span * 0.62);
+  kit.box("frostRailR", root, m.dark, a.bodyWidth + 0.005, a.barrelY - 0.015, a.barrelFrom + span * 0.45, 0.007, 0.018, span * 0.62);
+}
+
+function applyReforged(kit: GunKit, root: TransformNode, m: GunMats, a: WeaponAnchor): void {
+  const span = a.barrelTo - a.barrelFrom;
+  const bladeZ = a.barrelFrom + span * 0.48;
+  kit.box("bladeL", root, m.dark, -a.bodyWidth - 0.012, a.barrelY - 0.02, bladeZ, 0.014, 0.13, span * 0.72, 0, 0, -0.16);
+  kit.box("bladeR", root, m.dark, a.bodyWidth + 0.012, a.barrelY - 0.02, bladeZ, 0.014, 0.13, span * 0.72, 0, 0, 0.16);
+  for (const z of [a.barrelFrom + span * 0.28, a.barrelFrom + span * 0.5, a.barrelFrom + span * 0.72]) {
+    kit.torus("rune", root, m.glow, 0, a.barrelY, z, a.radius * 2 + 0.07, 0.032, PI / 2);
+  }
+  kit.box("pommelSpike", root, m.accent, 0, -0.19, -0.1, 0.032, 0.06, 0.032);
+}
+
+function applyUac(kit: GunKit, root: TransformNode, m: GunMats, kind: WeaponViewModel, a: WeaponAnchor): void {
+  const span = a.barrelTo - a.barrelFrom;
+  kit.box("holoTop", root, m.glow, 0, a.barrelY + a.radius + 0.008, (a.barrelFrom + a.barrelTo) / 2 - 0.08, 0.012, 0.02, 0.4);
+  kit.torus("holoRing", root, m.glow, 0, a.barrelY, a.barrelTo - 0.015, a.radius * 2 + 0.075, 0.02, PI / 2);
+  if (kind !== "rocket") {
+    kit.box("amberA", root, m.accent, 0.022, -0.06, -0.28, 0.022, 0.03, 0.03);
+    kit.box("amberB", root, m.accent, -0.022, -0.06, -0.28, 0.022, 0.03, 0.03);
+  }
+}
+
+function applyWeaponStyle(
+  kit: GunKit,
+  root: TransformNode,
+  m: GunMats,
+  kind: WeaponViewModel,
+  style: WeaponStyle,
+): void {
+  if (style === "classic") return;
+  const a = anchorFor(kind);
+  if (style === "cryo") applyCryo(kit, root, m, a);
+  else if (style === "reforged") applyReforged(kit, root, m, a);
+  else applyUac(kit, root, m, kind, a);
+}
+
+export function createWeaponModel(scene: Scene, kind: WeaponViewModel, style: WeaponStyle = "classic"): WeaponModel {
+  const kit = new GunKit(scene);
+  let model: WeaponModel;
+  let mats: GunMats;
+  switch (kind) {
+    case "shotgun":
+      mats = createMats(scene, "vm_shotgun", "#ff9d2e");
+      model = buildShotgun(kit, mats);
+      break;
+    case "cannon":
+      mats = createMats(scene, "vm_cannon", "#5ac8ff");
+      model = buildCannon(kit, mats);
+      break;
+    case "plasma":
+      mats = createMats(scene, "vm_plasma", "#56d7ff");
+      model = buildPlasma(kit, mats);
+      break;
+    case "superShotgun":
+      mats = createMats(scene, "vm_superShotgun", "#ff9d2e");
+      model = buildSuperShotgun(kit, mats);
+      break;
+    case "rocket":
+      mats = createMats(scene, "vm_rocket", "#5ac8ff");
+      model = buildRocket(kit, mats);
+      break;
+    default:
+      throw new Error(`WeaponModels: unknown viewmodel "${kind}"`);
+  }
+  applyWeaponStyle(kit, model.root, mats, kind, style);
+  return model;
 }

@@ -16,6 +16,7 @@ export const SKINS: SkinDef[] = [
     accent: "#ff8a2a",
     preview: ["#ff9d2e", "#2a1710"],
     tags: ["Процедурные модели", "Базовая палитра", "Оригинал"],
+    weaponStyle: "classic",
     palette: {},
   },
   {
@@ -27,6 +28,7 @@ export const SKINS: SkinDef[] = [
     accent: "#5fdcff",
     preview: ["#9feaff", "#123b5a"],
     tags: ["Существующие объекты", "Цветовая коррекция", "Ледяная палитра"],
+    weaponStyle: "cryo",
     palette: {
       flesh: "#6d8fa8",
       fleshDark: "#33485c",
@@ -114,6 +116,7 @@ export const SKINS: SkinDef[] = [
     accent: "#62ffb2",
     preview: ["#62ffb2", "#202a31"],
     tags: ["Blender GLB", "Анимированные демоны", "3D-герой", "Окружение"],
+    weaponStyle: "reforged",
     palette: {
       flesh: "#5c6b72",
       fleshDark: "#2a333a",
@@ -217,6 +220,7 @@ export const SKINS: SkinDef[] = [
     accent: "#3fe0d0",
     preview: ["#3fe0d0", "#0c1820"],
     tags: ["Blender GLB", "Sci-fi UAC", "Голографика", "Белая броня"],
+    weaponStyle: "uac",
     palette: {
       flesh: "#4a5a63",
       fleshDark: "#212a31",

@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import type { ArenaRuntime } from "./world/ArenaBuilder";
 import { createWeaponModel, type WeaponModel } from "./world/WeaponModels";
+import { getActiveSkin } from "./world/Skins";
 import type { GameEventMap } from "./types";
 
 const DEG = Math.PI / 180;
@@ -139,7 +140,7 @@ export class WeaponSystem {
     private readonly bus: EventBus<GameEventMap>,
   ) {
     for (const def of CONTENT.weapons.list()) {
-      const model = createWeaponModel(scene, def.viewmodel);
+      const model = createWeaponModel(scene, def.viewmodel, getActiveSkin().weaponStyle ?? "classic");
       model.root.parent = camera;
       model.root.position.set(model.rest.x, model.rest.y, model.rest.z);
       model.root.rotation.set(0, 0, 0);
@@ -888,6 +889,24 @@ export class WeaponSystem {
   /** Let the UI query cooldown/fire state once per frame. */
   getCooldownFraction(): number {
     return this.getReloadFraction();
+  }
+
+  /** Rebuilds viewmodel geometry for the active skin (theme silhouette accents). */
+  applySkin(): void {
+    for (const rt of this.runtimes.values()) {
+      rt.model.root.dispose(false, true);
+      const model = createWeaponModel(this.scene, rt.def.viewmodel, getActiveSkin().weaponStyle ?? "classic");
+      model.root.parent = this.camera;
+      model.root.position.set(model.rest.x, model.rest.y, model.rest.z);
+      model.root.rotation.set(0, 0, 0);
+      model.root.scaling.setAll(model.scale);
+      model.root.setEnabled(false);
+      rt.model = model;
+      rt.recoil = 0;
+      rt.flashTimer = 0;
+      rt.flashSpin = 0;
+    }
+    this.syncModelVisibility();
   }
 
   dispose(): void {
